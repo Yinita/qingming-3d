@@ -10,7 +10,7 @@ import { counterCeramics, riverWorker } from "./bridge-people.js";
 import { buildTea } from "./bridge-tea.js";
 import { buildTeaChest, teaChestSize, teaChestGrip } from "./bridge-tea-chest.js";
 import { createChestTransfer } from "./bridge-chest-transfer.js";
-import { createCounterDelivery } from "./bridge-counter-delivery.js";
+import { createCounterDelivery, createMerchantPerformance } from "./bridge-counter-delivery.js";
 import { createStreetCamera } from "./bridge-street-camera.js";
 import { buildTeaRoom } from "./bridge-tearoom.js";
 import { buildConsignment, parcelSize } from "./bridge-consignment.js";
@@ -612,7 +612,9 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
   const deliveryEye=new THREE.Vector3(receiving.x-1.62,1.62,receiving.z+1.92);
   const deliveryLook=new THREE.Vector3(receiving.x,1.06,receiving.z+.25);
   const counterDelivery=createCounterDelivery(receiving,harnessBack);
-  const selfDelivering=()=>counterDelivery.action?.method==="self";
+  const merchantPerformance=createMerchantPerformance({merchant,dialogue,delivery:counterDelivery,attend});
+  const merchantPerformanceActive=()=>["watching","speaking","delivering","interrupted"].includes(merchantPerformance.inspect().stage);
+  const selfDelivering=()=> (merchantPerformanceActive() ? merchantPerformance.inspect().method : counterDelivery.action?.method)==="self";
   const chestPalm=new THREE.Vector3(),chestPalmFrame=new THREE.Quaternion(),chestHandAngles=new THREE.Euler();
   const chestTransfer=createChestTransfer(harnessBack,floor,(x,z,close,radius)=>
     canStep(x,z,workerRadius,close ? looseCargo : null) &&
@@ -922,7 +924,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
     store();
   }
 
-  function finish(method,yaw) {
+  function finish(method,yaw,announce=true) {
     const supplier=method==="supplier";
     state.phase = "delivered";
     consignment.visible(view==="mission");
@@ -933,7 +935,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
       method==="self" ? "亲手交货，掌柜付货款" : "伙计交货，掌柜付货款",TEA_QUEST.economy.deliveryReward);
     if(!supplier) state.crate = { x:receiving.x,z:receiving.z,yaw };
     deliveryTime = elapsed;
-    dialogue.speak("delivery");
+    if(announce) dialogue.speak("delivery");
     hint.textContent = supplier ? "散茶已开张，掌柜付了五文；桥头原箱仍在。可去对街逛逛。" :
       "掌柜付了五文。可去对街的蒸糕摊逛逛。";
     positionCrate();
@@ -1045,35 +1047,41 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
   }
 
   function beginCounterDelivery(method) {
-    counterDelivery.start(method,method==="self" ? carriedChest() : courierChest());
-    hint.textContent=method==="self" ? "靠近柜台，和掌柜一起卸下茶箱。" : "伙计到了茶铺，掌柜正在接货。";
+    if(merchantPerformanceActive()) return;
+    merchantPerformance.start({method,line:"delivery",player:{x:player.x,sightY:floor(player.x,player.z)+1.52,z:player.z}});
+    hint.textContent=method==="self" ? "掌柜看向你，准备接过茶箱。" : "伙计到了茶铺，掌柜正招呼并准备接货。";
     ui();
   }
 
   function advanceCounterDelivery(dt) {
-    const {method,stage}=counterDelivery.action;
+    const performance=merchantPerformance.inspect();
+    const method=performance.method;
+    if(!method) return;
     const self=method==="self", carrier=self ? player : helper.figure.position;
     const yaw=self ? bodyYaw : helper.figure.rotation.y;
     const feet=self ? gait : courierGait;
+    const stage=counterDelivery.action?.stage;
     const planted=stage==="settle" && feet.inspect().feet.every(foot=>foot.planted && foot.plantAge>.04);
     const merchantReady=Math.abs(merchant.figure.position.x-receiving.x)<.012 &&
       merchantGait.inspect().feet.every(foot=>foot.planted);
     const carried=self ? carriedChest() : courierChest();
     const resting=counterDelivery.pose.resting;
-    const result=counterDelivery.update(dt,carrier,yaw,carried,planted,merchantReady);
+    const result=merchantPerformance.update(dt,{speech:dialogue.speech(0),
+      player:{x:player.x,sightY:floor(player.x,player.z)+1.52,z:player.z},carrier,yaw,carried,
+      ready:planted,merchantReady,interrupted:view!=="mission" || restartDialog.open});
     if(result) {
       const {yaw:crateYaw}=counterDelivery.pose;
-      counterDelivery.reset();
+      merchantPerformance.reset();
       nextCounterAttempt=elapsed+1.25;
       if(self) clearStreetMotion();
-      if(result==="done") finish(method,crateYaw);
+      if(result==="done") finish(method,crateYaw,false);
       else {
         hint.textContent=self ? "柜台前有人挡住了。让开一步再交箱。" : "给伙计让一步，他要把茶箱靠到柜台上。";
         ui();
       }
       return;
     }
-    counterDelivery.position(carried);
+    if(!counterDelivery.action || merchantPerformance.inspect().stage==="interrupted") return;
     const p=counterDelivery.pose;
     if(p.resting && !resting) audio.play("wood",p.x,p.z,.31,"teaCounter");
     if(p.resting && counterDelivery.action.age>.40 && !counterDelivery.action.scraped) {
@@ -1096,6 +1104,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
   }
 
   function resetCounterDelivery() {
+    merchantPerformance.reset();
     counterDelivery.reset();
     deliveryFraming=0;
     nextCounterAttempt=0;
@@ -2619,6 +2628,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
 
   function setView(mode) {
     view = mode;
+    if(mode!=="mission" && merchantPerformanceActive()) merchantPerformance.update(0,{interrupted:true});
     if(mode!=="mission") freightRoute.hide();
     stock.show(mode==="mission");
     if(mode!=="mission") irrigation.load(state.irrigation);
@@ -2960,7 +2970,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
         if(result) finishChestTransfer(result);
       }
       moveMerchant(dt);
-      if(counterDelivery.action) advanceCounterDelivery(dt);
+      if(merchantPerformanceActive()) advanceCounterDelivery(dt);
       const transfer=chestTransfer.action;
       const delivery=selfDelivering() ? counterDelivery.action : null;
       if(transfer) {
@@ -3407,9 +3417,9 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
       courierVX=(p.x-oldX)/dt;
       courierVZ=(p.z-oldZ)/dt;
       helper.figure.rotation.y=courierGait.steer(dt,helper.figure.rotation.y,motion.yaw,Math.hypot(courierVX,courierVZ),true);
-    } else if (state.phase === "courier" && !courierDelivery && courierLeg===trail.length) {
+    } else if (state.phase === "courier" && !courierDelivery && !merchantPerformanceActive() && courierLeg===trail.length) {
       if(view==="mission" && elapsed>=nextCounterAttempt) beginCounterDelivery("courier");
-    } else if (state.phase === "courier" && !courierDelivery) {
+    } else if (state.phase === "courier" && !courierDelivery && !merchantPerformanceActive()) {
       const [x, z] = trail[courierLeg];
       const p = helper.figure.position;
       const dist = Math.hypot(x - p.x, z - p.z);
@@ -3473,15 +3483,16 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
     merchant.holdKettle(tea.grip(teaGrip,teaHandFrame),teaHandFrame,grasp);
     if(counterDelivery.action && view==="mission") poseCounterHandoff();
     const merchantSpeaking=speech.id==="delivery" || speech.id==="pour";
+    const merchantChoreographed=merchantPerformanceActive();
     const sightY=floor(player.x,player.z)+1.52;
-    const lookAtKettle=lean>.26;
+    const lookAtKettle=lean>.26 && !merchantChoreographed;
     const merchantNear=Math.hypot(player.x-merchant.figure.position.x,player.z-merchant.figure.position.z)<2.95;
     if(lookAtKettle) {
       attend(merchant,teaGrip.x-.27,teaGrip.y+.15,teaGrip.z+.12,dt,.014*speech.emphasis);
-    } else if(counterDelivery.action && counterDelivery.pose.merchantGrip>.10) {
+    } else if(!merchantChoreographed && counterDelivery.action && counterDelivery.pose.merchantGrip>.10) {
       const p=counterDelivery.pose;
       attend(merchant,p.x,p.y+.27,p.z,dt,0);
-    } else if(merchantNear || merchantSpeaking) {
+    } else if(!merchantChoreographed && (merchantNear || merchantSpeaking)) {
       attend(merchant,player.x,sightY,player.z,dt,.077*greeting+.033*speech.emphasis);
     } else settleGaze(merchant,.087*Math.sin(elapsed*.69),-.027,dt);
     if(speech.id==="courier") attend(helper,player.x,sightY,player.z,dt,.023*speech.emphasis);
@@ -3491,7 +3502,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
       person.face?.blink(Math.max(0,1-Math.abs(blink-.15)/.11));
       person.poseSleeves();
     }
-    merchant.face.speak(merchantSpeaking ? speech.shape : null,dt);
+    if(!merchantChoreographed) merchant.face.speak(merchantSpeaking ? speech.shape : null,dt);
     helper.face.speak(speech.id==="courier" ? speech.shape : null,dt);
     market.speech(speech,dt);
     timberPorter.speech(speech,dt);
@@ -3919,6 +3930,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
       cameraRig:firstPerson ? null : streetCamera.inspect(),
       counterDelivery:counterDelivery.action ? {method:counterDelivery.action.method,
         stage:counterDelivery.action.stage,...counterDelivery.pose} : null,
+      merchantPerformance:merchantPerformance.inspect(),
       wading, waterDepth: wadeDepth(player.x,player.z), dampness, wetLine, stones: stones.inspect(),
       gait:gait.inspect(),tracks:tracks.inspect(),wheelTracks:wheelTracks.inspect(),audio:audio.inspect(),weather:weather.inspect(),velocity:{x:streetVelocity.x,z:streetVelocity.y},ferry:ferry.inspect(player),ferryDelivery:state.ferryCrossing===true,
       water: bridgeLook.inspect(elapsed), wind: foreground.inspect(), tea: { ...tea.inspect(), closeUp: Number.isFinite(teaShotStart) },

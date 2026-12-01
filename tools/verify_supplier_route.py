@@ -142,6 +142,7 @@ with sync_playwright() as p:
     page.wait_for_function("__scene.mission().phase==='delivered'")
     delivered = mission(page)
     assert delivered["method"] == "supplier" and delivered["coins"] == 9
+    assert delivered["merchantPerformance"]["stage"] == "idle"
     assert delivered["teaStock"] == .5 and delivered["supplierStock"] == 0
     assert delivered["crate"] == original_crate
     assert [entry["delta"] for entry in delivered["log"]] == [-2, 5]
