@@ -1,6 +1,6 @@
 import { MathUtils } from "three";
 
-const {lerp,smoothstep}=MathUtils;
+const {clamp,lerp,smoothstep}=MathUtils;
 const facing=Math.PI;
 const facingError=yaw=>Math.abs(Math.atan2(Math.sin(yaw-facing),Math.cos(yaw-facing)));
 
@@ -85,4 +85,129 @@ export function createCounterDelivery(target,back) {
 
   return {station,unloadZ,motion,pose,start,update,position,
     get action(){return action;},reset(){action=null;}};
+}
+
+// Sequence the merchant's attention, line and existing counter handoff without
+// owning mission state. The caller moves the carrier using delivery.motion.
+export function createMerchantPerformance({merchant,dialogue,delivery,attend,
+  watchDuration=.48,speechDuration=1.12}) {
+  const deliveryStages=["approach","settle","raise","back","pass"];
+  let run=null,stage="idle",resumeStage=null,age=0,elapsed=0,result=null;
+  let speechOwned=false,resumeSpeech=false,ownsDelivery=false;
+
+  function clearSpeech() {
+    if(!speechOwned) return;
+    if(dialogue.speech(0).id===run.line) dialogue.clear();
+    speechOwned=false;
+  }
+
+  function inspect() {
+    const current=stage==="interrupted" ? resumeStage : stage;
+    const action=ownsDelivery ? delivery.action : null;
+    let progress=0;
+    if(current==="watching") progress=.20*(watchDuration>0 ? clamp(age/watchDuration,0,1) : 1);
+    else if(current==="speaking") progress=.20+.20*(speechDuration>0 ? clamp(age/speechDuration,0,1) : 1);
+    else if(current==="delivering" || current==="blocked") {
+      const index=deliveryStages.indexOf(action && action.stage);
+      progress=.40+.60*Math.max(0,index)/deliveryStages.length;
+    } else if(current==="done") progress=1;
+    return {stage,resumeStage:stage==="interrupted" ? resumeStage : null,
+      age,elapsed,progress,result,line:run ? run.line : null,method:run ? run.method : null,
+      deliveryStage:action ? action.stage : null,deliveryAge:action ? action.age : null};
+  }
+
+  function start({line="delivery",method="self",player=null}={}) {
+    clearSpeech();
+    if(ownsDelivery) delivery.reset();
+    ownsDelivery=false;
+    run={line,method,player};
+    stage="watching";
+    resumeStage=null;
+    age=elapsed=0;
+    result=null;
+    resumeSpeech=false;
+    return inspect();
+  }
+
+  function reset() {
+    clearSpeech();
+    if(ownsDelivery) delivery.reset();
+    ownsDelivery=false;
+    run=null;
+    stage="idle";
+    resumeStage=null;
+    age=elapsed=0;
+    result=null;
+    resumeSpeech=false;
+    merchant.face.speak(null,1);
+    return inspect();
+  }
+
+  function update(dt,frame={}) {
+    if(!run) return null;
+    dt=Math.max(0,dt);
+    const speech=frame.speech || null;
+    if(frame.interrupted) {
+      if(stage!=="interrupted") {
+        resumeStage=stage;
+        resumeSpeech=speechOwned;
+        clearSpeech();
+        stage="interrupted";
+      }
+      merchant.face.speak(null,dt);
+      return null;
+    }
+    if(stage==="interrupted") {
+      stage=resumeStage;
+      resumeStage=null;
+      if(resumeSpeech) {
+        dialogue.speak(run.line);
+        speechOwned=true;
+      }
+      resumeSpeech=false;
+    }
+
+    let outcome=null;
+    if(dt>0 && (stage==="watching" || stage==="speaking" || stage==="delivering")) {
+      age+=dt;
+      elapsed+=dt;
+      if(stage==="watching" && age>=watchDuration) {
+        stage="speaking";
+        age=0;
+        dialogue.speak(run.line);
+        speechOwned=true;
+      } else if(stage==="speaking" && age>=speechDuration) {
+        stage="delivering";
+        age=0;
+      } else if(stage==="delivering") {
+        if(!ownsDelivery) {
+          delivery.start(run.method,frame.carried);
+          ownsDelivery=true;
+        }
+        outcome=delivery.update(dt,frame.carrier,frame.yaw,frame.carried,
+          frame.ready===true,frame.merchantReady===true);
+        if(outcome) {
+          result=outcome;
+          stage=outcome;
+          age=0;
+          if(outcome==="blocked") clearSpeech();
+        } else delivery.position(frame.carried);
+      }
+    }
+
+    const speaking=speechOwned && speech && speech.id===run.line && stage!=="watching" && stage!=="blocked";
+    merchant.face.speak(speaking ? speech.shape : null,dt);
+    const player=frame.player || run.player;
+    const pose=ownsDelivery ? delivery.pose : null;
+    if(stage==="delivering" && delivery.action && pose.merchantGrip>.10) {
+      attend(merchant,pose.x,pose.y+.27,pose.z,dt,0);
+    } else if(player && stage!=="blocked") {
+      const sightY=player.sightY!==undefined ? player.sightY : (player.y || 0)+1.52;
+      attend(merchant,player.x,sightY,player.z,dt,
+        speaking ? .033*(speech.emphasis || 0) : 0);
+    }
+    return outcome;
+  }
+
+  return {start,update,reset,inspect};
 }
