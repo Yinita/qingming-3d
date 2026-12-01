@@ -180,7 +180,7 @@ def main():
         assert delivered["coins"]==11
         if public:
             assert page.evaluate("__scene.mission().ferryDelivery")
-            assert '运茶过河' in page.evaluate("localStorage.getItem('qingming-bridge-mission-v1')")
+            assert '运茶过河' in page.evaluate("localStorage.getItem('qingming-bridge-mission-v2')")
             caption=page.locator("#missionCaption")
             assert caption.is_visible() and "掌柜" in caption.inner_text()
             assert page.evaluate("""async()=>{

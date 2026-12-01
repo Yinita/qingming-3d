@@ -9,9 +9,9 @@ export const TEA_QUEST = {
   id: "tea-shop-opening",
   title: "桥畔茶铺",
   premise: "对岸茶铺今晚要开张，可新到的一箱茶叶还搁在桥头。掌柜等着它下锅。",
-  economy: { startCoins: 6, courierFee: 3, deliveryReward: 5, teaPrice: 1, freightReward: 2, gardenSaleReward: 1, grainSaleReward: 2 },
+  economy: { startCoins: 6, courierFee: 3, supplierFee: 2, deliveryReward: 5, teaPrice: 1, freightReward: 2, gardenSaleReward: 1, grainSaleReward: 2 },
   stages: {
-    waiting:   { title: "桥头取箱",   objective: "任务起点 · 取茶叶箱，再送到对岸茶铺。" },
+    waiting:   { title: "选择货源",   objective: "任务起点 · 取箱送茶，或到东岸货栈买散茶。" },
     carrying:  { title: "送往茶铺",   objective: "已拿到茶叶。过桥，到茶铺柜台交货。" },
     courier:   { title: "伙计送货中", objective: "伙计正在送货。可以跟过去，也可以切到任务画卷。" },
     delivered: { title: "任务完成",   objective: "茶已送到，茶铺开张。" },
@@ -28,15 +28,15 @@ export const TEA_QUEST = {
       outcome: "掌柜付五文。余额 8 文，库存 1 箱。",
     },
     {
-      id: "supplier", title: "对岸货栈", planned: true,
-      steps: ["从对岸货栈买一小包散茶，免去搬箱过桥"],
-      outcome: "规划中。只够煮一壶，茶铺可开张但库存记为半箱。",
+      id: "supplier", title: "对岸货栈", cost: 2,
+      steps: ["沿木桥到东岸的货栈", "花两文买一小包散茶，直接交给茶铺开张"],
+      outcome: "掌柜付五文。余额 9 文，库存半箱；桥头原箱不动。",
     },
   ],
   rules: [
-    "货箱只有一只。两条路线交付的是同一只箱子，不会多出货物。",
-    "委托、交货、运瓷器和逛街消费都会记入账目。",
-    "撤销回到上一次拿取或委托之前；重置清空全部进度。",
+    "货箱只有一只。亲自或委托交付的是同一只箱子；货栈散茶不会移动它。",
+    "委托、买散茶、交货、运瓷器和逛街消费都会记入账目。",
+    "撤销回到上一次拿取、委托或买散茶之前；重置清空全部进度。",
   ],
 };
 
@@ -61,8 +61,9 @@ function solutionStatus(solution, state) {
   if (solution.id === "self" && state.phase === "carrying") return "active";
   if (solution.id === "courier" && state.phase === "courier") return "active";
   if (state.phase === "courier" || state.phase === "carrying") return "skipped";
-  if (solution.id === "courier" && state.phase === "waiting" && state.coins < TEA_QUEST.economy.courierFee)
-    return "blocked";
+  const cost = solution.id === "courier" ? TEA_QUEST.economy.courierFee :
+    solution.id === "supplier" ? TEA_QUEST.economy.supplierFee : 0;
+  if (state.phase === "waiting" && cost && state.coins < cost) return "blocked";
   return "open";
 }
 

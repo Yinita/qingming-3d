@@ -23,19 +23,40 @@ def main():
 
         def inspect():
             return page.evaluate("""() => {
-                const {phase,coins,player,teaRoom,collision,firstPerson}=__scene.mission();
-                return {phase,coins,player,teaRoom,collision,firstPerson};
+                const {phase,coins,player,teaRoom,collision,firstPerson,counterDelivery}=__scene.mission();
+                return {phase,coins,player,teaRoom,collision,firstPerson,counterDelivery};
             }""")
 
         def wait(test, timeout=16000):
-            page.wait_for_function(f"window.__scene && (m=>({test}))(__scene.mission())",timeout=timeout)
+            try:
+                page.wait_for_function(f"window.__scene && (m=>({test}))(__scene.mission())",timeout=timeout)
+            except Exception:
+                state=inspect()
+                print("wait failed",test,json.dumps({k:state[k] for k in
+                    ("phase","player","counterDelivery","teaRoom","collision")},ensure_ascii=False),flush=True)
+                page.screenshot(path=args.out/"wait-failure.png")
+                raise
 
         def walk(key,test,timeout=16000):
             page.keyboard.down(key)
             try:
                 wait(test,timeout)
+            except Exception:
+                state=inspect()
+                print("walk failed",key,test,json.dumps({k:state[k] for k in
+                    ("phase","player","teaRoom","collision")},ensure_ascii=False),flush=True)
+                page.screenshot(path=args.out/"walk-failure.png")
+                raise
             finally:
                 page.keyboard.up(key)
+
+        def align_door():
+            x=inspect()["player"]["x"]
+            entrance=inspect()["teaRoom"]["entrance"]["x"]
+            if x<entrance-.03:
+                walk("d",f"m.player.x>{entrance-.03}")
+            elif x>entrance+.03:
+                walk("a",f"m.player.x<{entrance+.03}")
 
         page.goto(args.url,wait_until="domcontentloaded",timeout=65000)
         wait("m?.water.reflectionPasses>2",65000)
@@ -46,6 +67,7 @@ def main():
         walk("w","m.player.x>-44.01",48000)
         page.keyboard.press("e")
         wait("m.phase==='delivered'")
+        walk("d","m.player.z>-41.60")
         walk("s","m.player.x<m.teaRoom.entrance.x+.09")
         walk("a","m.player.z<m.teaRoom.entrance.z+.62")
         page.keyboard.down("a")
@@ -59,7 +81,8 @@ def main():
         page.keyboard.press("e")
         wait("m.teaRoom.door.angle>1.65")
         open_door=inspect()
-        walk("a","m.teaRoom.inside && m.teaRoom.atTable")
+        align_door()
+        walk("w","m.teaRoom.inside && m.teaRoom.atTable")
         entry=inspect()
         assert not entry["collision"]["bodyOverlap"] and entry["player"]["y"]>.10,entry
 
@@ -69,17 +92,14 @@ def main():
         assert not blocked["collision"]["bodyOverlap"] and "阻挡" in door.text_content() and blocked["coins"]==11
         page.wait_for_timeout(300)
         assert abs(inspect()["teaRoom"]["door"]["angle"]-blocked["teaRoom"]["door"]["angle"])<.04
-        walk("d","m.player.z>m.teaRoom.entrance.z+.48")
+        walk("s","m.player.z>m.teaRoom.entrance.z+.48")
         wait("m.teaRoom.door.angle===0 && !m.teaRoom.door.blocked")
         closed_after_obstacle=inspect()
         page.keyboard.press("e")
         wait("m.teaRoom.door.angle>1.65")
-        walk("a","m.teaRoom.inside && m.teaRoom.atTable")
+        align_door()
+        walk("w","m.teaRoom.inside && m.teaRoom.atTable")
         page.keyboard.press("v")
-        page.mouse.move(1244,490)
-        page.mouse.down()
-        page.mouse.move(887,548,steps=12)
-        page.mouse.up()
         wait("m.firstPerson && Math.abs(m.player.yaw)<.13")
         page.locator("#missionRoomTea").click()
         wait("m.teaRoom.tea.stream && m.teaRoom.tea.age>1.25")
@@ -97,7 +117,7 @@ def main():
         page.locator("#missionUndo").click()
         undone=inspect()
         assert undone["coins"]==11 and not undone["teaRoom"]["served"] and undone["teaRoom"]["door"]["angle"]>1.65
-        page.keyboard.press("c")
+        page.locator("#missionRoomTea").click()
         wait("m.teaRoom.served && m.coins===10")
         page.reload(wait_until="domcontentloaded",timeout=65000)
         wait("m?.teaRoom.tea.fill===1 && m.coins===10",65000)

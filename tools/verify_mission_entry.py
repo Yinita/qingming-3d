@@ -59,7 +59,7 @@ with sync_playwright() as p:
     assert not page.evaluate("__scene.scene.getObjectByName('Tea delivery start pillar').visible")
     assert notice.is_visible() and notice.text_content()=='任务已开始'
     assert '任务进行中' in labels.locator('#missionStage').text_content()
-    assert page.evaluate("JSON.parse(localStorage.getItem('qingming-bridge-mission-v1')).started") is True
+    assert page.evaluate("JSON.parse(localStorage.getItem('qingming-bridge-mission-v2')).started") is True
     assert page.evaluate("__scene.mission().crate")==before['crate']
     assert page.evaluate("document.activeElement===__scene.renderer.domElement")
     page.locator('#missionCamera').click()
@@ -107,7 +107,7 @@ with sync_playwright() as p:
     assert after['player']==before['player'] and after['crate']==before['crate'] and after['coins']==6 and after['method'] is None
     assert after['firstPerson'] is False and after['gait']['landings']==0
     assert page.locator('#missionUndo').is_disabled()
-    save=page.evaluate("JSON.parse(localStorage.getItem('qingming-bridge-mission-v1'))")
+    save=page.evaluate("JSON.parse(localStorage.getItem('qingming-bridge-mission-v2'))")
     assert save['phase']=='waiting' and save['coins']==6 and save['started'] is False
     intro.get_by_role('button',name='开始送茶',exact=True).click()
     page.keyboard.down('w')
@@ -198,8 +198,9 @@ with sync_playwright() as p:
     wait_for_background(page)
     page.goto(walk_url,wait_until='domcontentloaded',timeout=65000)
     page.wait_for_function("window.__scene && !document.body.classList.contains('scene-loading')",timeout=60000)
-    page.evaluate("""save=>localStorage.setItem('qingming-bridge-mission-v1',JSON.stringify(save))""",
-        {'phase':'delivered','crate':{'x':-43.69,'z':-42.772,'yaw':0},'coins':8,'method':'courier'})
+    page.evaluate("""save=>localStorage.setItem('qingming-bridge-mission-v2',JSON.stringify(save))""",
+        {'phase':'delivered','crate':{'x':-43.69,'z':-42.772,'yaw':0},'coins':8,'method':'courier',
+         'stock':1,'supplierStock':1,'started':True,'log':[]})
     page.locator('#bWalk').click()
     reset=page.locator('#bMissionRestart')
     launcher=page.locator('#questEntry')
@@ -245,7 +246,7 @@ with sync_playwright() as p:
     reset_button=phone.locator('#missionRestart').bounding_box()
     assert shown['x']+shown['width']<reset_button['x']
     phone.evaluate("""() => {
-      const key='qingming-bridge-mission-v1';
+      const key='qingming-bridge-mission-v2';
       const save=JSON.parse(localStorage.getItem(key));
       save.crate.x-=.85;
       save.started=true;
@@ -258,7 +259,8 @@ with sync_playwright() as p:
     phone.locator('#missionRestart').tap()
     phone.get_by_role('button',name='确认重开',exact=True).tap()
     phone.locator('#missionBegin').wait_for()
-    assert phone.locator('#missionBegin').text_content()=='开始送茶'
+    phone.wait_for_function("document.querySelector('#missionBegin span').textContent==='开始送茶'",timeout=5000)
+    assert phone.locator('#missionBegin span').text_content()=='开始送茶'
     assert not errors,errors
     report={'start':{k:before[k] for k in ('phase','player','crate','coins')},
         'delivered':{k:delivered[k] for k in ('phase','method','coins')},

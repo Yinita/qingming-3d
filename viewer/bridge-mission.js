@@ -34,7 +34,8 @@ import { circleTouchesBox, sweepHorizontal, sweepYaw, workerHeight, workerRadius
 import { tileRoof } from "./bridge-architecture.js";
 import { TEA_QUEST, createQuestJournal, maxCoins, record, stageOf } from "./bridge-quests.js";
 
-const SAVE = "qingming-bridge-mission-v1";
+const SAVE = "qingming-bridge-mission-v2";
+const LEGACY_SAVE = "qingming-bridge-mission-v1";
 export const bridgeAnchor = { x: -59.014, z: -41.422 };
 const center=bridgeAnchor;
 const pickup = { x: -71.0, z: center.z, yaw: -Math.PI / 2 };
@@ -81,25 +82,43 @@ function distance(a, b) {
 
 const spawn={x:-73.18,z:routeZ,yaw:-Math.PI/2,pitch:0};
 function newMission() {
-  return { phase:"waiting", crate:{...pickup}, coins:TEA_QUEST.economy.startCoins, method:null, started:false, log:[] };
+  return { phase:"waiting", crate:{...pickup}, coins:TEA_QUEST.economy.startCoins,
+    method:null, stock:0, supplierStock:1, started:false, log:[] };
 }
 function loadSave() {
   try {
-    const saved = JSON.parse(localStorage.getItem(SAVE));
+    let raw=localStorage.getItem(SAVE), legacy=false;
+    if(raw===null) {
+      raw=localStorage.getItem(LEGACY_SAVE);
+      legacy=raw!==null;
+    }
+    const saved = JSON.parse(raw);
     const crate = saved?.crate;
+    const supplier=saved?.method==="supplier";
+    const expectedStock=saved?.phase==="delivered" ? (supplier ? .5 : 1) : 0;
+    const stock=legacy ? expectedStock : saved?.stock;
+    const supplierStock=legacy ? 1 : saved?.supplierStock;
     const gardenHarvest=readGardenInventory(saved?.gardenHarvest);
     const gardenSales=gardenHarvest.sold.length/vegetablesPerSale;
     if (crate && [crate.x, crate.z, crate.yaw].every(Number.isFinite) &&
         Number.isInteger(saved.coins) && saved.coins >= 0 && saved.coins <= maxCoins(gardenSales,saved.grain==="sold") &&
-        ["waiting", "delivered"].includes(saved.phase) &&
-        (saved.phase === "delivered" || walkable(crate.x, crate.z))) {
+        ["waiting", "delivered"].includes(saved.phase) && stock===expectedStock &&
+        [0,1].includes(supplierStock) && (!supplier || supplierStock===0) &&
+        (saved.phase==="waiting" ? saved.method==null : ["self","courier","supplier"].includes(saved.method)) &&
+        (saved.phase === "delivered" && !supplier || walkable(crate.x, crate.z))) {
       const freightStage=saved.phase==="delivered" && ["loaded","delivered"].includes(saved.freightStage)
         ? saved.freightStage : "ready";
       const teaServed=saved.phase==="delivered" && saved.teaServed===true;
-      return {...saved,crate:saved.phase==="delivered" ? {x:receiving.x,z:receiving.z,yaw:crate.yaw} : crate,
+      const loaded={...saved,stock,supplierStock,
+        crate:saved.phase==="delivered" && !supplier ? {x:receiving.x,z:receiving.z,yaw:crate.yaw} : crate,
         freightStage,teaServed,teaDrunk:teaServed && saved.teaDrunk===true,
+        log:Array.isArray(saved.log) ? saved.log : [],
         ...(saved.gardenHarvest ? {gardenHarvest} : {}),
         started:saved.started===true || saved.phase==="delivered" || distance(crate,pickup)>=.04};
+      if(legacy) {
+        try { localStorage.setItem(SAVE,JSON.stringify(loaded)); } catch (err) {}
+      }
+      return loaded;
     }
   } catch (err) {
     // The mission can run without storage.
@@ -311,8 +330,8 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
     </header>
     <progress id="missionProgress" max="2" value="0" aria-label="桥畔茶铺任务进度"></progress>
     <ol id="missionSteps" aria-label="送茶路线">
-      <li>桥头取箱</li>
-      <li>茶铺交货</li>
+      <li>选择货源</li>
+      <li>茶铺开张</li>
     </ol>
     <p id="missionObjective" aria-live="polite"></p>
     <p class="mission-metrics" id="missionEconomy"></p>
@@ -333,6 +352,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
       <button id="missionInteract">拿取</button>
       <button id="missionInspectChest" type="button" hidden aria-keyshortcuts="I" aria-pressed="false">验看茶箱 I</button>
       <button id="missionHire">委托伙计</button>
+      <button id="missionSupplier" type="button" hidden aria-keyshortcuts="E">买散茶 · 两文</button>
       <button id="missionAskCourier" type="button" hidden>问伙计</button>
       <button id="missionCamera">切换第一人称</button>
       <button id="missionWeather" type="button" aria-keyshortcuts="T" aria-pressed="false">等一场雨 T</button>
@@ -435,7 +455,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
     <p id="missionIntroStatus"></p>
     <h2 id="missionIntroTitle"></h2>
     <p id="missionIntroDetail"></p>
-    <div id="missionIntroRoute"><span>1　桥头取箱</span><span aria-hidden="true">→</span><span>2　过桥交货</span></div>
+    <div id="missionIntroRoute"><span>1　选择货源</span><span aria-hidden="true">→</span><span>2　茶铺开张</span></div>
     <div class="entry-actions">
       <button id="missionBegin" type="button" aria-keyshortcuts="E"><kbd class="mission-key" aria-hidden="true">E</kbd><span>开始送茶</span></button>
       <button id="missionContinue" type="button" aria-keyshortcuts="E" hidden><kbd class="mission-key" aria-hidden="true">E</kbd>继续逛街</button>
@@ -464,6 +484,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
   const interactButton = byId("missionInteract");
   const inspectChestButton=byId("missionInspectChest");
   const hireButton = byId("missionHire");
+  const supplierButton=byId("missionSupplier");
   const talkButton=byId("missionAskCourier");
   const switchButton = byId("missionScroll");
   const freightButton=byId("missionFreight"), freightGuideButton=byId("missionFreightGuide");
@@ -616,7 +637,8 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
       const {x,y,z}=helper.figure.position, yaw=helper.figure.rotation.y;
       Object.assign(courierCargo,{...cargoPose(x,z,y+harnessHeight,yaw),bottom:y+harnessHeight,top:y+harnessHeight+cargoHeight});
     }
-    looseCargo.enabled=view==="mission" && (state.phase==="waiting" || chestTransfer.action!==null || counterDelivery.action!==null);
+    looseCargo.enabled=view==="mission" && (state.phase==="waiting" ||
+      state.phase==="delivered" && state.method==="supplier" || chestTransfer.action!==null || counterDelivery.action!==null);
     if(looseCargo.enabled) {
       const b=counterDelivery.action ? counterDelivery.pose : chestTransfer.action ? chestTransfer.pose : state.crate;
       const y=b.y??crateMesh.position.y;
@@ -901,19 +923,53 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
   }
 
   function finish(method,yaw) {
+    const supplier=method==="supplier";
     state.phase = "delivered";
     consignment.visible(view==="mission");
     state.method = method;
     state.coins += TEA_QUEST.economy.deliveryReward;
-    record(state,method==="self" ? "亲手交货，掌柜付货款" : "伙计交货，掌柜付货款",TEA_QUEST.economy.deliveryReward);
-    state.crate = { x:receiving.x,z:receiving.z,yaw };
+    state.stock=supplier ? .5 : 1;
+    record(state,supplier ? "货栈散茶交货，掌柜付货款" :
+      method==="self" ? "亲手交货，掌柜付货款" : "伙计交货，掌柜付货款",TEA_QUEST.economy.deliveryReward);
+    if(!supplier) state.crate = { x:receiving.x,z:receiving.z,yaw };
     deliveryTime = elapsed;
     dialogue.speak("delivery");
-    hint.textContent = "掌柜付了五文。可去对街的蒸糕摊逛逛。";
+    hint.textContent = supplier ? "散茶已开张，掌柜付了五文；桥头原箱仍在。可去对街逛逛。" :
+      "掌柜付了五文。可去对街的蒸糕摊逛逛。";
     positionCrate();
     store();
     ui();
     markObjective();
+  }
+
+  function supplierBusy() {
+    return view!=="mission" || awaitingStart() || restartDialog.open || state.phase!=="waiting" ||
+      passengerCarrier() || backlane.busy() || !chest.closed || inspectingChest || chestTransfer.action ||
+      counterDelivery.action || yard.active() || freightHeld || market.sharing() || well.active() || stock.held() ||
+      irrigation.held() || irrigation.locked() || harvest.locked() || grain.locked() || gardenTrade.busy();
+  }
+
+  function buySupplier() {
+    if(supplierBusy()) return;
+    if(distance(player,consignment.origin.foot)>1.45) {
+      hint.textContent="走近东岸货栈，再买散茶。";
+      return;
+    }
+    if(state.supplierStock<=0) {
+      hint.textContent="货栈的散茶已经售罄，仍可回桥头搬原箱。";
+      return;
+    }
+    const cost=TEA_QUEST.economy.supplierFee;
+    if(state.coins<cost) {
+      hint.textContent="买散茶需要两文，铜钱不足。";
+      return;
+    }
+    remember();
+    startMission();
+    state.coins-=cost;
+    state.supplierStock=0;
+    record(state,"在对岸货栈买一小包散茶",-cost);
+    finish("supplier",state.crate.yaw);
   }
 
   function useCargo() {
@@ -1195,7 +1251,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
     guideCourt=false;
     freightHeld=freightTransfer=null;
     freightRoute.clear();
-    consignment.visible(false);
+    consignment.visible(view==="mission");
     ferry.reset();
     freight.reset();
     ferryViewPausedAt=freightViewPausedAt=null;
@@ -1251,7 +1307,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
     if(saleChanged) dialogue.clear();
     freightHeld=freightTransfer=null;
     freightRoute.clear();
-    consignment.visible(view==="mission" && state.phase==="delivered");
+    consignment.visible(view==="mission");
     restoreMarket();
     stopTeaShot();
     tea.reset();
@@ -1274,7 +1330,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
         state.cakeBought ? "你买的蒸糕还在东岸摊位。可以继续逛街去领取。" :
         "可以继续逛街，到蒸糕摊花一文买糕，也可以从桥头重开。";
       const [status,title,detail,action]={
-        new:["新任务","桥畔茶铺 · 送茶任务","到桥头的金色标记处取箱，再把茶叶送到对岸柜台。","开始送茶"],
+        new:["新任务","桥畔茶铺 · 送茶任务","到桥头取箱，或过桥到东岸货栈买散茶。","开始送茶"],
         reset:["任务待开始","任务已重置","已回到桥头，茶叶箱归位，铜钱恢复为六文。","开始送茶"],
         resume:["已有进度","继续送茶","跟随金色目标标记，接着完成送茶。","继续任务"],
         finished:["任务完成","茶已送到",afterDelivery,"再玩一次"],
@@ -1991,7 +2047,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
       if(courierFacing>.78 && courierFacing>facing(state.crate)+.12) crate=talkButton;
     }
     const workshopPriority=workshopButton.textContent.includes("油灯") ? distance(player,workshop.lampAt)<.63 : true;
-    return [repairButton,timberPorterButton,consignmentButton,ferryButton,freightButton,crate,pailButton,wellButton,stockButton,gardenButton,harvestButton,seatButton,roomTeaButton,doorButton,yardButton,
+    return [repairButton,timberPorterButton,supplierButton,consignmentButton,ferryButton,freightButton,crate,pailButton,wellButton,stockButton,gardenButton,harvestButton,seatButton,roomTeaButton,doorButton,yardButton,
       workshopPriority ? workshopButton : null,joinerButton,workshopButton,
       cakeButton,shareCakeButton,teaButton,talkButton,animalButton,steamerButton,interactButton,mooringButton,pebbleButton]
       .find(control=>control && !control.hidden && !control.disabled)??null;
@@ -2222,8 +2278,9 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
     parcelWorkPose=null;
     freight.tailboard(0);
     ropeLoop.visible=freightRope.visible=false;
-    if(state.phase!=="delivered") return;
     const {parcel,origin,destination}=consignment;
+    parcel.visible=state.phase==="delivered";
+    if(state.phase!=="delivered") return;
     const ground=gait.rootHeight(player.x,player.z);
     const held=freightHeld || freightTransfer?.phase==="retreat";
     const transfer=freightTransfer;
@@ -2404,7 +2461,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
     document.body.classList.toggle("chest-moving",view==="mission" && Boolean(chestTransfer.action || selfDelivering()));
     const {objective}=stageOf(state.phase);
     if(status.textContent!==objective) status.textContent=objective;
-    const phaseTitle={waiting:!state.started ? "任务待开始" : "任务进行中 · 桥头取箱",carrying:"任务进行中 · 送往茶铺",courier:"任务进行中 · 伙计送货",delivered:"任务完成"}[state.phase];
+    const phaseTitle={waiting:!state.started ? "任务待开始" : "任务进行中 · 选择货源",carrying:"任务进行中 · 送往茶铺",courier:"任务进行中 · 伙计送货",delivered:"任务完成"}[state.phase];
     if(stage.textContent!==phaseTitle) stage.textContent=phaseTitle;
     const step=state.phase==="delivered" ? 2 : state.phase==="waiting" ? 0 : 1;
     if(progress.value!==step) progress.value=step;
@@ -2414,8 +2471,13 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
       else steps[i].removeAttribute("aria-current");
     }
     updateBriefing();
-    economy.textContent = `铜钱 ${state.coins} 文　·　茶铺库存 ${state.phase === "delivered" ? "1 箱" : "0 箱"}`+
+    economy.textContent = `铜钱 ${state.coins} 文　·　茶铺库存 ${state.stock===.5 ? "半箱" : state.stock+" 箱"}`+
       (state.cakeGifted ? "　·　蒸糕已送出" : hasParcel() ? "　·　蒸糕 1 份" : "");
+    const nearSupplier=state.phase==="waiting" && distance(player,consignment.origin.foot)<=1.45;
+    supplierButton.hidden=view!=="mission" || showStart || !nearSupplier;
+    supplierButton.disabled=supplierButton.hidden || supplierBusy();
+    supplierButton.textContent=state.supplierStock<=0 ? "散茶已售罄" :
+      state.coins<TEA_QUEST.economy.supplierFee ? "铜钱不足 · 需两文" : "买散茶 · 两文";
     marketGuideButton.hidden=view!=="mission" || teaRoom.contains(player.x,player.z) || showStart || state.phase!=="delivered" ||
       state.cakeClaimed===true || market.atCounter(player);
     marketGuideButton.setAttribute("aria-pressed",String(guideMarket));
@@ -2545,11 +2607,13 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
       crateMesh.position.set(p.x,p.y,p.z);
       crateMesh.rotation.set(0,p.yaw,0);
     } else {
-      crateMesh.position.set(state.crate.x, state.phase === "delivered" ? receiving.y : crateFooting(state.crate).high, state.crate.z);
+      crateMesh.position.set(state.crate.x,
+        state.phase === "delivered" && state.method!=="supplier" ? receiving.y : crateFooting(state.crate).high, state.crate.z);
       crateMesh.rotation.set(0,state.crate.yaw,0);
     }
     positionConsignment();
-    cargoShadow.visible=chestTransfer.action ? chestTransfer.pose.height<.10 : state.phase==="waiting";
+    cargoShadow.visible=chestTransfer.action ? chestTransfer.pose.height<.10 :
+      state.phase==="waiting" || state.phase==="delivered" && state.method==="supplier";
     cargoShadow.position.set(crateMesh.position.x, floor(crateMesh.position.x, crateMesh.position.z) + .012, crateMesh.position.z);
   }
 
@@ -2610,7 +2674,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
     root.visible = active;
     ferryLanding.show(mode==="mission");
     teaRoom.show(mode==="mission");
-    consignment.visible(mode==="mission" && state.phase==="delivered");
+    consignment.visible(mode==="mission");
     yard.show(mode==="mission");
     joinery.show(mode==="mission");
     backlane.show(mode==="mission");
@@ -3574,6 +3638,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
     useChest();
   },{passive:false});
   hireButton.onclick = hire;
+  supplierButton.onclick=buySupplier;
   talkButton.onclick=askCourier;
   byId("missionCamera").onclick = toggleCamera;
   teaButton.onclick=toggleTeaShot;
@@ -3844,8 +3909,10 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
     },
     sampleWater:bridgeLook.probe,
     probeSupport:(x,z)=>({y:floor(x,z),medium:footSurface(x,floor(x,z),z)}),
-    inspect: () => ({ phase: state.phase, coins: state.coins, method: state.method, view, firstPerson,
-      player: { ...player, y: ferry.active() ? ferry.rider.y : teaRoom.chairActive() ? teaRoom.chair.y : floor(player.x,player.z) }, crate: [crateMesh.position.x, crateMesh.position.y, crateMesh.position.z],
+    inspect: () => ({ phase: state.phase, coins: state.coins, method: state.method,
+      teaStock:state.stock, supplierStock:state.supplierStock, log:state.log.map(entry=>({...entry})), view, firstPerson,
+      player: { ...player, y: ferry.active() ? ferry.rider.y : teaRoom.chairActive() ? teaRoom.chair.y : floor(player.x,player.z) },
+      crateState:{...state.crate}, crate: [crateMesh.position.x, crateMesh.position.y, crateMesh.position.z],
       teaChest:{...chest.inspect(),active:inspectingChest,framing:chestFraming,lidSolid:looseLid.enabled},
       chestTransfer:chestTransfer.action ? {kind:chestTransfer.action.kind,
         stage:chestTransfer.action.stage,...chestTransfer.pose} : null,
