@@ -28,6 +28,13 @@
     border:1px solid #caa77a; border-top:3px solid #893f31; border-radius:5px;
     background:#f7ebd6f5; box-shadow:0 5px 21px #30221643; }
   #questEntry strong { display:block; margin:0 0 8px; font-size:16px; }
+  #railRevealDialog { width:min(1000px,calc(100% - 24px)); max-width:none; max-height:none;
+    padding:0; border:1px solid #aa987a; background:#eee6d6; color:var(--ink);
+    border-radius:6px; box-shadow:0 8px 30px #30221666; }
+  #railRevealDialog::backdrop { background:#201b1599; }
+  .rail-dialog-bar { display:flex; justify-content:flex-end; padding:5px 8px; border-bottom:1px solid #c5b99d; }
+  #railRevealDialog iframe { display:block; width:100%; height:min(735px,calc(100dvh - 70px)); border:0; }
+
   #questEntry .entry-actions { display:flex; gap:6px; }
   #questEntry button { min-height:42px; padding:8px 13px; border-color:#caa77a; font-weight:700; }
   #bMission { background:#793b30; color:#fff5df; }
@@ -266,7 +273,7 @@
   "./bridge-timber-gate.js": "./bridge-timber-gate.js?v=146",
   "./bridge-timber-porter.js": "./bridge-timber-porter.js?v=170",
   "./bridge-workyard.js": "./bridge-workyard.js?v=143",
-  "./bridge-mission.js": "./bridge-mission.js?v=175",
+  "./bridge-mission.js": "./bridge-mission.js?v=176",
   "./bridge-parcel-motion.js": "./bridge-parcel-motion.js?v=173",
   "./bridge-street-route.js": "./bridge-street-route.js?v=1721",
   "./bridge-street-camera.js": "./bridge-street-camera.js?v=161",
@@ -391,7 +398,26 @@
     <button id="bMissionRestart" type="button" aria-haspopup="dialog">重置任务</button>
   </div>
 </nav>
-<div id="seal">入卷 v1.74</div>
+<dialog id="railRevealDialog" aria-label="移箱见栏">
+  <form method="dialog" class="rail-dialog-bar"><button type="submit">返回任务画卷</button></form>
+  <iframe title="移箱见栏 · 真画对比"></iframe>
+</dialog>
+<script>
+  (() => {
+    const dialog = document.getElementById("railRevealDialog");
+    const frame = dialog.querySelector("iframe");
+    document.addEventListener("click", event => {
+      if (!event.target.closest("#missionRailReveal")) return;
+      if (!frame.hasAttribute("src")) frame.src="./rail-reveal.html?embedded";
+      dialog.showModal();
+    });
+    window.addEventListener("message", event => {
+      if (event.origin === location.origin && event.source === frame.contentWindow &&
+          event.data === "qingming-close-rail-reveal" && dialog.open) dialog.close();
+    });
+  })();
+</script>
+<div id="seal">入卷 v1.75</div>
 <script id="sceneEntry" type="module">
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";

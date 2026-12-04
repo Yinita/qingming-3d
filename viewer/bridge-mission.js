@@ -400,6 +400,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
     </div>
     <div class="mission-actions">
       <button id="missionScroll">查看任务画卷</button>
+      <button id="missionRailReveal" type="button" aria-haspopup="dialog" hidden>移箱见栏 · 真画对比</button>
       <button id="missionUndo">撤销上一步</button>
       <button id="missionExit">回到全卷</button>
     </div>
@@ -2517,6 +2518,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
     byId("missionCamera").disabled = view !== "mission";
     byId("missionCamera").textContent = firstPerson ? "切换第三人称" : "切换第一人称";
     switchButton.textContent = view === "missionScroll" ? "返回桥头" : "查看任务画卷";
+    byId("missionRailReveal").hidden = view !== "missionScroll";
     pebbleButton.hidden = !canAimStone();
     pebbleButton.disabled = !aimStone();
     mooringButton.hidden=!byMooring();

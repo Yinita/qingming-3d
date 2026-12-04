@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="./rail-reveal.css?v=1">
+<title>移箱见栏 · 入卷</title>
+<script type="module" src="./rail-reveal.js?v=1"></script>
+</head>
+<body>
+<main>
+  <nav aria-label="入卷"><a href="../">入卷</a><a href="./?mission">进入送茶任务</a></nav>
+  <header>
+    <h1>移箱见栏</h1>
+    <p>从清院本《清明上河图》的桥栏移开一只试验货箱。拖动进度，两种方法会在同一时刻补绘露出的栏杆和墨线。</p>
+  </header>
+  <p id="railStatus" role="status">正在加载桥栏对比…</p>
+  <button id="railRetry" hidden type="button">重新加载</button>
+  <div id="railControls" hidden>
+    <div class="controls">
+      <button id="railMove" type="button">移开货箱</button>
+      <button id="railReset" type="button">放回原位</button>
+      <label class="trajectory" for="railPose">货箱位置
+        <input id="railPose" type="range" min="0" max="0" value="0">
+      </label>
+      <output id="railPosition" for="railPose">原位</output>
+    </div>
+    <div class="panels">
+      <section>
+        <div class="method">
+          <label for="railBaseline">对照</label>
+          <select id="railBaseline" aria-label="选择对照方法">
+            <option value="b3">B3 · 锚点投影＋近邻贴图</option>
+            <option value="telea">Telea · 二维补绘</option>
+            <option value="reference">无遮挡的原扫描</option>
+          </select>
+        </div>
+        <canvas id="railLeft" role="img" aria-label="对照画面"></canvas>
+        <canvas id="railLeftDetail" role="img" aria-label="对照画面，旧箱位置放大"></canvas>
+        <p id="railLeftScore" class="score"></p>
+      </section>
+      <section>
+        <h2 class="method">P3 · 轮廓对齐投影＋笔触补全</h2>
+        <canvas id="railRight" role="img" aria-label="P3 画面"></canvas>
+        <canvas id="railRightDetail" role="img" aria-label="P3 画面，旧箱位置放大"></canvas>
+        <p id="railRightScore" class="score"></p>
+      </section>
+    </div>
+  </div>
+  <footer>原画为清院本公有领域扫描。货箱是试验遮挡物，三维栏杆由人工标注。沿一条固定的三维轨迹播放离线计算的回绘帧。放大图始终显示旧箱位置。</footer>
+</main>
+</body>
+</html>

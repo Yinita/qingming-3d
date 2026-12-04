@@ -1,0 +1,41 @@
+:root {
+  color-scheme: light;
+  font: 16px/1.55 "Noto Serif SC", "Songti SC", serif;
+  color: #2b2a21;
+  background: #eee6d6;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { max-width: 1000px; margin: auto; padding: 22px 22px 18px; }
+nav, .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+nav { justify-content: space-between; }
+a { color: #713a2c; }
+h1 { font-size: clamp(26px, 5vw, 38px); line-height: 1.2; margin: 14px 0 8px; }
+header p { margin: 0 0 14px; }
+.controls { padding: 10px 0; border-block: 1px solid #c5b99d; }
+button, select { min-height: 38px; font: inherit; color: inherit; border: 1px solid #aa987a;
+  border-radius: 4px; background: #fcf7e9; padding: 4px 10px; }
+button { cursor: pointer; }
+button:disabled { cursor: default; opacity: .55; }
+#railMove { background: #72382b; color: #fff6e6; border-color: #72382b; }
+.trajectory { display: flex; flex: 1 1 220px; gap: 8px; align-items: center; white-space: nowrap; }
+input { min-width: 0; flex: 1; accent-color: #72382b; }
+output { min-width: 3em; }
+.panels { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; margin-top: 13px; }
+section { min-width: 0; margin: 0; }
+.method { display: flex; gap: 5px; align-items: center; min-height: 42px; margin: 0; font-size: 1rem; }
+.method select { min-width: 0; max-width: 100%; }
+canvas { display: block; width: 100%; height: auto; border: 1px solid #c5b99d; background: #d6c8ac; }
+canvas:nth-of-type(2) { width: min(100%, 320px); margin-top: 7px; image-rendering: pixelated; }
+.score, footer { color: #514939; font-size: .875rem; }
+.score { min-height: 3em; margin: 5px 0 0; }
+footer { margin-top: 12px; padding-top: 8px; border-top: 1px solid #c5b99d; }
+:root[data-embedded] nav { display: none; }
+:root[data-embedded] h1 { margin-top: 0; }
+@media(max-width: 590px) {
+  main { padding: 12px 10px; }
+  .panels { gap: 7px; }
+  .method { font-size: .78rem; min-height: 47px; }
+  .method label { display: none; }
+  select { padding: 3px; }
+}
