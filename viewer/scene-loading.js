@@ -9,6 +9,7 @@ const groups={
 const sizes=new Map();
 const queue=[];
 let inFlight=0,entered=false,failed=false,sealed=false;
+let backgroundPaused=false;
 const idleTimeout=45_000;
 let frontReady;
 const ready=new Promise(resolve=>{frontReady=resolve;});
@@ -100,7 +101,7 @@ async function download(task) {
   };
   waitForBytes();
   try {
-    const response=await fetch(task.url,{signal:network.signal});
+    const response=await fetch(task.url,{signal:network.signal,priority:task.group===groups.background ? "low" : "auto"});
     if(!response.ok) {
       await response.body?.cancel().catch(()=>{});
       throw Object.assign(new Error("HTTP "+response.status),{status:response.status});
@@ -148,7 +149,7 @@ function pump() {
   if(failed) return;
   while(inFlight<concurrency) {
     let next=queue.findIndex(task=>task.group===groups.front);
-    if(next<0 && entered && queue.length) {
+    if(next<0 && entered && !backgroundPaused && queue.length) {
       next=queue.findIndex(task=>task.priority);
       if(next<0) next=0;
     }
@@ -165,6 +166,11 @@ function pump() {
       pump();
     });
   }
+}
+
+export function pauseBackgroundAssets(paused) {
+  backgroundPaused=paused;
+  if(!paused) pump();
 }
 
 export function sceneAsset(url,phase,use,{priority=false}={}) {

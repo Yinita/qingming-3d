@@ -18,6 +18,7 @@ if (embedded) {
 
 async function loadImage(name) {
   const image = new Image();
+  image.fetchPriority = "high";
   image.src = `./rail-reveal/${name}.webp?v=1`;
   await image.decode();
   return image;
@@ -28,9 +29,9 @@ async function start() {
   status.hidden = false;
   retry.hidden = true;
   try {
-    const names = ["b3", "b3_profile", "telea", "reference", "p3"];
+    const names = [baseline.value, "p3"];
     const [data, ...images] = await Promise.all([
-      fetch("./rail-reveal/data.json?v=1").then(response => {
+      fetch("./rail-reveal/data.json?v=1", {priority:"high"}).then(response => {
         if (!response.ok) throw new Error("Rail reveal data unavailable");
         return response.json();
       }),
@@ -66,6 +67,12 @@ function configure(data, atlases) {
 
   function draw([overview, detail, score], method, frame) {
     const image = atlases.get(method);
+    if (!image) {
+      overview.clearRect(0, 0, width, height);
+      detail.clearRect(0, 0, zoomWidth, zoomHeight);
+      score.textContent = "正在加载所选对照…";
+      return;
+    }
     const y = (method === "reference" ? 0 : frame) * height;
     overview.drawImage(image, 0, y, width, height, 0, 0, width, height);
     overview.strokeStyle = "#0a6759";
@@ -104,7 +111,26 @@ function configure(data, atlases) {
     follow.checked = false;
   }
   pose.oninput = () => { preview(); show(Number(pose.value)); };
-  baseline.onchange = () => show(Number(pose.value));
+  let lastBaseline = baseline.value;
+  baseline.onchange = async () => {
+    const name = baseline.value;
+    status.hidden = true;
+    if (!atlases.has(name)) {
+      baseline.disabled = true;
+      show(Number(pose.value));
+      try {
+        atlases.set(name, await loadImage(name));
+      } catch {
+        baseline.value = lastBaseline;
+        status.textContent = "这张对照暂时无法加载，再次选择可重试。";
+        status.hidden = false;
+      } finally {
+        baseline.disabled = false;
+      }
+    }
+    lastBaseline = baseline.value;
+    show(Number(pose.value));
+  };
   reset.onclick = () => { preview(); show(0); };
   move.onclick = () => {
     preview();

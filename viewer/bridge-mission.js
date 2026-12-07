@@ -2663,7 +2663,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
   byId("missionRailReveal").onclick = () => {
     clearPlayerControl();
     revealDialog.showModal();
-    if (!revealFrame.hasAttribute("src")) revealFrame.src = "./rail-reveal.html?embedded&v=2";
+    if (!revealFrame.hasAttribute("src")) revealFrame.src = "./rail-reveal.html?embedded&v=3";
     else sendCratePose(true);
   };
   window.addEventListener("message", event => {

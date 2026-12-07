@@ -283,7 +283,7 @@
   "./bridge-timber-porter.js": "./bridge-timber-porter.js?v=170",
   "./bridge-workyard.js": "./bridge-workyard.js?v=143",
   "./bridge-pebbles.js": "./bridge-pebbles.js?v=177",
-  "./bridge-mission.js": "./bridge-mission.js?v=178",
+  "./bridge-mission.js": "./bridge-mission.js?v=179",
   "./bridge-parcel-motion.js": "./bridge-parcel-motion.js?v=173",
   "./bridge-street-route.js": "./bridge-street-route.js?v=1721",
   "./bridge-street-camera.js": "./bridge-street-camera.js?v=161",
@@ -387,7 +387,7 @@
   },true);
 })();
 </script>
-<script id="sceneMeter" type="module" src="./scene-loading.js?v=174"></script>
+<script id="sceneMeter" type="module" src="./scene-loading.js?v=179"></script>
 <div id="hud">
   <h1>入卷 · 清院本清明上河图（一段）</h1>
   <div class="row">
@@ -412,7 +412,7 @@
   <form method="dialog" class="rail-dialog-bar"><button type="submit">返回试玩</button></form>
   <iframe title="移箱见栏 · 真画对比"></iframe>
 </dialog>
-<div id="seal">入卷 v1.77</div>
+<div id="seal">入卷 v1.77.1</div>
 <script id="sceneEntry" type="module">
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -426,8 +426,11 @@ import { cutDrainApron } from "./bridge-backlane.js";
 import { wellSite } from "./bridge-well.js";
 import { createEarthMaterial } from "./bridge-earth.js";
 import { createSurfaceLibrary, setSurfaceTextureLoader } from "./bridge-look.js";
-import { loadSceneSizes, sceneAsset, sceneImage, prepareFirstFrame, showFirstFrame, failScene } from "./scene-loading.js?v=174";
+import { loadSceneSizes, sceneAsset, sceneImage, prepareFirstFrame, showFirstFrame, failScene, pauseBackgroundAssets } from "./scene-loading.js?v=179";
 import { sweepHorizontal } from "./bridge-collision.js";
+
+const scanDialog = document.getElementById("railRevealDialog");
+scanDialog.addEventListener("toggle", () => pauseBackgroundAssets(scanDialog.open));
 
 const params = new URLSearchParams(location.search);
 const startInMission=params.has("mission");
@@ -739,7 +742,7 @@ function clearWalkSpawn() {
 }
 const keys = new Set();
 addEventListener("keydown", e => {
-  if (!document.getElementById("railRevealDialog").open) keys.add(e.key.toLowerCase());
+  if (!scanDialog.open) keys.add(e.key.toLowerCase());
 });
 addEventListener("keyup", e => keys.delete(e.key.toLowerCase()));
 addEventListener("blur", () => keys.clear());
