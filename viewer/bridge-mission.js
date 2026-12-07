@@ -147,7 +147,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
   const stones = buildPebbleToss(root,depthAt,(x,z,time,strength,kind,vx,vz)=>{
     bridgeLook.hit(x,z,time,strength,kind,vx,vz);
     audio.play("water",x,z,.12+.34*strength,"pebble");
-  },bridgeLook.field.height);
+  },bridgeLook.field.height,openStoneWater);
   const light = createPlayLighting(scene, renderer, center, ambient, sun);
   const wood = material("tea-wood", 0xf1dbc1, .88);
   const timber = material("rail-wood", 0xe2d3bd, .70);
@@ -286,6 +286,10 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
   const courierCargo=city.orientedBox("courier cargo",cargoWidth,cargoDepth,cargoHeight);
   localColliders.push(looseCargo,looseLid,courierSolid,merchantSolid,courierCargo,shipSolid);
   const playerBody = riverWorker(root, material, "player");
+  const throwOrigin=new THREE.Vector3();
+  playerBody.limbs.hands[0].group.add(stones.held);
+  stones.held.position.set(.022,-.067,-.006);
+  stones.held.rotation.z=.95;
   playerBody.figure.name="Player body";
   const wrappedCake=market.receipt(playerBody.figure);
   wrappedCake.position.set(-.280,.93,.166);
@@ -321,6 +325,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
         <div id="missionStage" class="mission-kicker"></div>
         <h1>桥畔茶铺</h1>
       </div>
+      <button id="missionFold" type="button" aria-expanded="true" aria-controls="missionObjective missionSteps">收起面板</button>
       <div id="missionTools" role="group" aria-label="任务选项">
         <button id="missionSound" type="button" aria-label="场景音效" aria-pressed="true">声音开</button>
         <button id="missionJournal" type="button" title="任务簿 J">任务簿</button>
@@ -390,7 +395,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
       <button id="missionShareCake" type="button" hidden aria-keyshortcuts="H">分给采买客 H</button>
       <button id="missionReplay" type="button" hidden aria-haspopup="dialog"
         aria-controls="missionRestartDialog">再玩一次</button>
-      <button id="missionPebble" hidden title="朝向河面投掷小石子">投石 F</button>
+      <button id="missionPebble" type="button" hidden aria-keyshortcuts="F" title="轻点投石，按住蓄力后松手打水漂">投石 F · 长按打水漂</button>
       <button id="missionMooring" hidden>拉缆绳 R</button>
       <button id="missionAnimal" hidden type="button" aria-keyshortcuts="P">伸手 P</button>
       <button id="missionWorkshop" hidden type="button" aria-keyshortcuts="E">拉开木格门 E</button>
@@ -405,6 +410,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
       <button id="missionExit">回到全卷</button>
     </div>
     <p id="missionSpeech" aria-live="polite"></p>
+    <output id="missionStoneCharge" hidden aria-live="off" aria-label="投石力度"></output>
     <p class="mission-controls">WASD 移动 · 拖动转向 · E 交互 · V 视角 · J 任务簿 · Tab 画卷</p>
     <dialog id="missionRestartDialog" aria-labelledby="missionRestartTitle" aria-describedby="missionRestartDetail">
       <h2 id="missionRestartTitle">重置桥畔茶铺任务？</h2>
@@ -567,6 +573,15 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
   let previous = null;
   let courierLeg = 0;
   let elapsed = 0;
+  let stonePress=null;
+  const stoneCharge=byId("missionStoneCharge");
+  const foldButton=byId("missionFold");
+  function foldHud(folded) {
+    labels.toggleAttribute("data-folded",folded);
+    foldButton.setAttribute("aria-expanded",String(!folded));
+    foldButton.textContent=folded ? "展开面板" : "收起面板";
+  }
+  foldButton.onclick=()=>foldHud(!labels.hasAttribute("data-folded"));
   teaRoom.restore(state.teaServed===true,elapsed,{alreadyDrunk:state.teaDrunk===true});
   let ferryViewPausedAt=null, freightViewPausedAt=null;
   let deliveryTime = -10;
@@ -1168,6 +1183,11 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
       !backlane.busy() && Math.abs(player.z-routeZ)>1.52 && Math.abs(player.x-riverOrigin.x)<12.9;
   }
 
+  function openStoneWater(x,z) {
+    return Math.abs(z-routeZ)>1.48 && !Number.isFinite(ferryDeckHeight(x,z)) &&
+      !city.blocking(x,z,waterHeight,.08,.27);
+  }
+
   function aimStone() {
     if (!canAimStone()) return false;
     const east=-Math.sin(player.yaw), south=-Math.cos(player.yaw);
@@ -1176,7 +1196,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
       const x=player.x+east*d, z=player.z+south*d;
       if (Math.abs(z-routeZ)<1.48 || Math.abs(z-riverOrigin.y)>13.7) break;
       if (trees.some(tree=>Math.hypot(x-tree.x,z-tree.z)<.42*tree.scale)) break;
-      if (depthAt(x,z)>.24) {
+      if (depthAt(x,z)>.24 && openStoneWater(x,z)) {
         peekTarget.set(x,z);
         found=true;
         if (depthAt(x,z)>.70 || d>4.8) break;
@@ -1185,11 +1205,43 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
     return found;
   }
 
-  function tossStone() {
-    if (!aimStone()) return;
-    if (stones.toss(player.x-Math.cos(player.yaw)*.22,floor(player.x,player.z)+1.03,
-        player.z+Math.sin(player.yaw)*.22,peekTarget.x,peekTarget.y,elapsed)) {
-      hint.textContent = "石子落水，涟漪顺流散开。";
+  function cancelStoneCharge() {
+    stonePress=null;
+    stones.held.visible=false;
+    stoneCharge.hidden=true;
+  }
+
+  function canThrowStone() {
+    return !showStart && !restartDialog.open && journal.panel.hidden && !passengerCarrier() &&
+      !inspectingChest && !chestTransfer.action && !hasCargo() && !irrigation.held() && !harvest.held() &&
+      !stock.held() && !well.active() && !Number.isFinite(teaShotStart) && aimStone();
+  }
+
+  function startStoneCharge(source) {
+    if(stonePress || !canThrowStone()) return false;
+    stonePress={source,started:performance.now()};
+    return true;
+  }
+
+  function stonePower() {
+    const held=performance.now()-stonePress.started;
+    const built=THREE.MathUtils.clamp((held-220)/740,0,1);
+    return built*(1-.44*THREE.MathUtils.smoothstep(held,1510,2410));
+  }
+
+  function releaseStone(source) {
+    if(stonePress?.source!==source) return;
+    const power=stonePower();
+    cancelStoneCharge();
+    tossStone(power);
+  }
+
+  function tossStone(power=0) {
+    if (!canThrowStone()) return;
+    if(power>0) stones.held.getWorldPosition(throwOrigin);
+    else throwOrigin.set(player.x-Math.cos(player.yaw)*.22,floor(player.x,player.z)+1.03,player.z+Math.sin(player.yaw)*.22);
+    if (stones.toss(throwOrigin.x,throwOrigin.y,throwOrigin.z,peekTarget.x,peekTarget.y,elapsed,power)) {
+      hint.textContent = power>0 ? "石片贴着水面飞出。" : "石子落水，涟漪顺流散开。";
     }
   }
 
@@ -1233,6 +1285,9 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
   }
 
   function restart() {
+    foldHud(false);
+    cancelStoneCharge();
+    stones.reset();
     clearChestTransfer();
     resetCounterDelivery();
     chestFacing=0;
@@ -2520,7 +2575,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
     switchButton.textContent = view === "missionScroll" ? "返回桥头" : "查看任务画卷";
     byId("missionRailReveal").hidden = view !== "missionScroll";
     pebbleButton.hidden = !canAimStone();
-    pebbleButton.disabled = !aimStone();
+    pebbleButton.disabled = !canThrowStone();
     mooringButton.hidden=!byMooring();
     showAnimalAction();
     showFerryAction();
@@ -2629,6 +2684,8 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
   }
 
   function setView(mode) {
+    if(mode!==view) foldHud(false);
+    cancelStoneCharge();
     view = mode;
     if(mode!=="mission" && merchantPerformanceActive()) merchantPerformance.update(0,{interrupted:true});
     if(mode!=="mission") freightRoute.hide();
@@ -2720,6 +2777,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
   }
 
   function clearPlayerControl() {
+    cancelStoneCharge();
     clearInput();
     clearStreetMotion();
   }
@@ -2769,7 +2827,22 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
     elapsed += dt;
     tea.update(elapsed);
     let walking = false;
-    stones.update(elapsed);
+    const skipResult=stones.update(elapsed);
+    if(skipResult && view==="mission") hint.textContent=skipResult.blocked ? "船身挡住了石片。" : skipResult.skips
+      ? `石片弹起 ${skipResult.skips} 次 · 本轮最佳 ${skipResult.best} 次。`
+      : "石片直接沉进了水里。蓄足力，朝开阔水面再试。";
+    if(stonePress) {
+      if(!canThrowStone()) cancelStoneCharge();
+      else {
+        const power=stonePower();
+        if(power>0) {
+          stoneCharge.hidden=false;
+          const cue=power>.97 ? "腕稳，松手" : performance.now()-stonePress.started>1510 ? "手腕渐沉" : "松手打水漂";
+          const text=`力度 ${Math.round(power*100)}% · ${cue}`;
+          if(stoneCharge.textContent!==text) stoneCharge.textContent=text;
+        }
+      }
+    }
     if (view === "mission") {
       const courtEvent=backlane.update(dt,camera,bodyYaw,player);
       if(courtEvent) {
@@ -3320,7 +3393,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
     const riding=Boolean(carrier);
     const pushingHand=view==="mission" && firstPerson ? teaRoom.pushHand() : undefined;
     for(let i=0;i<2;i++) playerBody.limbs.arms[i].visible=pushingHand===undefined || i===pushingHand;
-    showGreetingArms(view==="mission" && firstPerson && (!!animalGesture || market.sharing() || riding ||
+    showGreetingArms(view==="mission" && firstPerson && (!!animalGesture || stones.held.visible || stones.sidearm || market.sharing() || riding ||
       yard.active() || stock.held() || irrigation.held() || irrigation.locked() || garden.reach(player,bodyYaw)>.01 ||
       shed.handWeight(player,bodyYaw)>.01 || harvest.held() || harvest.locked() || grain.locked() ||
       well.operating() || backlane.busy() || teaRoom.pushing() || teaRoom.drinking() || freightHeld || freightTransfer));
@@ -3369,6 +3442,15 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
     }
     const throwAge=stones.age();
     if(!carrying) playerBody.limbs.arms[0].rotation.z=0;
+    if(stonePress && !carrying) {
+      const power=stonePower();
+      stones.held.visible=power>0;
+      playerBody.torsoPivot.rotation.y-=power*.20;
+      playerBody.limbs.arms[0].rotation.x-=power*.32;
+      playerBody.limbs.arms[0].rotation.z-=power*.64;
+      playerBody.limbs.elbows[0].rotation.x-=power*.56;
+      playerBody.limbs.hands[0].setGrip(.60);
+    }
     const pullAge=elapsed-pullTime;
     if (!carrying && pullAge<.88 && byMooring()) {
       const motion=THREE.MathUtils.smoothstep(pullAge,0,.26)*
@@ -3660,7 +3742,29 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
   seatButton.onclick=useChair;
   roomTeaButton.onclick=orderTea;
   drinkButton.onclick=drinkTea;
-  pebbleButton.onclick=tossStone;
+  for(const target of [pebbleButton,chestPrompt]) {
+    let handled=false;
+    target.addEventListener("pointerdown",e=>{
+      handled=false;
+      if(e.button!==0 || !e.isPrimary || (target===chestPrompt && contextAction()!==pebbleButton)) return;
+      if(startStoneCharge(e.pointerId)) {
+        target.setPointerCapture(e.pointerId);
+        handled=true;
+      }
+    });
+    target.addEventListener("pointerup",e=>releaseStone(e.pointerId));
+    target.addEventListener("lostpointercapture",e=>{
+      if(stonePress?.source===e.pointerId) cancelStoneCharge();
+    });
+    target.addEventListener("click",e=>{
+      if(handled && e.detail>0) e.stopImmediatePropagation();
+      handled=false;
+    },true);
+  }
+  pebbleButton.onclick=()=>tossStone();
+  window.addEventListener("keyup",e=>{if(e.code==="KeyF") releaseStone("keyboard");});
+  window.addEventListener("blur",cancelStoneCharge);
+  document.addEventListener("visibilitychange",()=>{if(document.hidden) cancelStoneCharge();});
   mooringButton.onclick=pullMooring;
   animalButton.onclick=greetAnimal;
   workshopButton.onclick=useWorkshop;
@@ -3862,7 +3966,8 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
     if (e.code === "KeyP") greetAnimal();
     if (e.code === "KeyV") toggleCamera();
     if (e.code === "KeyJ") journal.toggle(state);
-    if (e.code === "KeyF") tossStone();
+    if(e.code==="KeyF" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey &&
+      startStoneCharge("keyboard")) e.preventDefault();
     if (e.code === "KeyR") pullMooring();
     if (e.code === "KeyX") useFreight();
     if (e.code === "Tab" && document.activeElement === canvas) {

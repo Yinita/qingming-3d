@@ -179,10 +179,10 @@ function fitMouthSeam(source) {
 function skinProgram(material) {
   material.customProgramCacheKey=()=>"painted-anatomical-skin";
   material.onBeforeCompile=shader=>{
-    shader.vertexShader=shader.vertexShader.replace("#include <common>","#include <common>\nvarying vec3 skinPoint;")
-      .replace("#include <begin_vertex>","#include <begin_vertex>\nskinPoint=position;");
+    shader.vertexShader=shader.vertexShader.replace("#include <common>","#include <common>\nattribute vec2 lipCoord; varying vec2 vermilion; varying vec3 skinPoint;")
+      .replace("#include <begin_vertex>","#include <begin_vertex>\nskinPoint=position; vermilion=lipCoord;");
     shader.fragmentShader=shader.fragmentShader.replace("#include <common>",`#include <common>
-      varying vec3 skinPoint;
+      varying vec3 skinPoint; varying vec2 vermilion;
       float brushGrain(vec3 p) {
         return sin(dot(p,vec3(2763.,2168.,938.)))*
           sin(dot(p,vec3(2037.,-2742.,-1459.)));
@@ -191,10 +191,24 @@ function skinProgram(material) {
         float footprint=length(dFdx(skinPoint))+length(dFdy(skinPoint));
         float skinGrain=(1.-smoothstep(.00028,.00145,footprint))*brushGrain(skinPoint);
         diffuseColor.rgb*=1.+skinGrain*.028;
+        // Coordinates follow the two original lip rows through all speech shapes.
+        float u=abs(vermilion.x), v=vermilion.y;
+        float arch=max(0.,1.-u*u);
+        float bowOffset=(u-.27)/.21;
+        float bow=exp(-bowOffset*bowOffset);
+        float ridge=v>=0. ? (.043+.023*bow)*arch : .055*arch;
+        float lip=(1.-smoothstep(ridge-.012,ridge+.014,abs(v)))*
+          (1.-smoothstep(.82,1.,u))*smoothstep(.117,.134,-skinPoint.z);
+        float inner=lip*(1.-smoothstep(.002,.044,abs(v)));
+        float grooves=.5+.5*sin(88.*vermilion.x+5.*sin(18.*vermilion.x)+v*31.);
+        float detail=1.-smoothstep(.00020,.0011,footprint);
+        diffuseColor.rgb*=mix(vec3(1.),vec3(.97,.81,.78),lip);
+        diffuseColor.rgb*=1.-inner*.10-lip*detail*grooves*.039;
       `)
       .replace("#include <roughnessmap_fragment>",`#include <roughnessmap_fragment>
-        float skinOil=exp(-pow(skinPoint.x/.041,2.))*smoothstep(.015,.12,-skinPoint.z);
-        roughnessFactor=clamp(roughnessFactor-.097*skinOil+.023*skinGrain,.49,.88);
+        float noseOffset=skinPoint.x/.041;
+        float skinOil=exp(-noseOffset*noseOffset)*smoothstep(.015,.12,-skinPoint.z);
+        roughnessFactor=clamp(roughnessFactor-.097*skinOil-.16*inner+.023*skinGrain,.49,.88);
       `);
   };
 }
@@ -258,13 +272,14 @@ function makeHeadGeometry(role,animated,beard) {
   }
   sculptFace(source,role);
   const mouth=fitMouthSeam(source);
-  const positions=[],colour=[],closed=[],talk=[],round=[],wide=[];
+  const positions=[],colour=[],closed=[],talk=[],round=[],wide=[],lipCoords=[];
   const mouthTargets=[talk,round,wide];
   for(let i=0;i<source.length;i+=3) {
     const x=source[i],y=source[i+1],z=source[i+2];
     positions.push(...local(x,y,z));
     colour.push(...skinColour(x,y,z,beard ? "merchant" : role,mouth));
     if(animated) {
+      lipCoords.push((x-mouth.center.x)/mouth.width,y-mouth.mid(x));
       closed.push(...closedLid(x,y,z));
       const lip=mouth.region.get(i/3);
       for(const [j,target] of mouthTargets.entries()) target.push(...mouthPosition(x,y,z,lip,mouth,mouthPoses[j]));
@@ -276,6 +291,7 @@ function makeHeadGeometry(role,animated,beard) {
   geometry.setAttribute("color",new THREE.Float32BufferAttribute(colour,3));
   geometry.computeVertexNormals();
   if(!animated) return {geometry,source,mouth};
+  geometry.setAttribute("lipCoord",new THREE.Float32BufferAttribute(lipCoords,2));
   const morphPositions=[talk,closed,round,wide].map(target=>new THREE.Float32BufferAttribute(target,3));
   const deformed=new THREE.BufferGeometry();
   deformed.setIndex(geometry.index);
@@ -296,8 +312,11 @@ function attach(parent, geometry, material, name) {
   return mesh;
 }
 
-function eyeballMaterial() {
-  const iris=new THREE.MeshStandardMaterial({roughness:.43});
+function eyeballMaterial(animated) {
+  // The transparent corneal layer catches the scene lights over the matte iris.
+  const iris=animated ? new THREE.MeshPhysicalMaterial({
+    roughness:.62,clearcoat:1,clearcoatRoughness:.16,ior:1.376,
+  }) : new THREE.MeshStandardMaterial({roughness:.43});
   iris.customProgramCacheKey=()=>"painted-brown-iris";
   iris.onBeforeCompile=shader=>{
     shader.vertexShader=shader.vertexShader.replace("#include <common>","#include <common>\nattribute vec3 irisPoint; varying vec3 eyeball;")
@@ -308,14 +327,21 @@ function eyeballMaterial() {
         vec3 p=normalize(eyeball);
         float radius=p.z<0. ? length(p.xy) : 1.;
         float angle=atan(p.y,p.x);
-        float fibers=.54+.26*sin(angle*39.+radius*11.)+.13*sin(angle*67.-radius*9.);
-        vec3 brown=mix(vec3(.055,.039,.026),vec3(.146,.089,.039),
-          fibers*smoothstep(.15,.32,radius));
-        brown=mix(brown,vec3(.033,.023,.017),smoothstep(.35,.458,radius));
-        brown=mix(vec3(.015,.011,.009),brown,smoothstep(.150,.185,radius));
-        float whitesVeil=.17*smoothstep(.42,.86,abs(p.x))+.08*(1.-smoothstep(.02,.67,p.y));
-        vec3 white=mix(vec3(.64,.58,.50),vec3(.51,.35,.27),whitesVeil);
-        diffuseColor.rgb=mix(brown,white,smoothstep(.444,.476,radius));
+        // Vary the fiber direction and attenuate detail smaller than a screen pixel.
+        float aa=clamp(fwidth(radius),.003,.12);
+        float band=sin(angle*17.+1.8*sin(angle*5.)+radius*7.);
+        float strands=sin(angle*63.+2.4*band+sin(angle*31.)-radius*14.);
+        float pigment=.48+.12*band+.12*strands*(1.-smoothstep(.018,.054,aa));
+        vec3 brown=mix(vec3(.039,.023,.015),vec3(.129,.069,.029),pigment);
+        float collar=.37+.04*sin(angle*13.+sin(angle*7.));
+        brown*=.79+.21*smoothstep(.17,collar,radius);
+        brown=mix(brown,vec3(.033,.022,.016),smoothstep(.366,.451,radius));
+        brown=mix(vec3(.010,.008,.007),brown,smoothstep(.153-aa,.166+aa,radius));
+        float corners=smoothstep(.47,.91,abs(p.x));
+        vec3 white=mix(vec3(.60,.546,.489),vec3(.46,.325,.268),.49*corners);
+        diffuseColor.rgb=mix(brown,white,smoothstep(.453-aa,.466+aa,radius));
+        // Soft contact shade from the lid over the upper part of the eyeball.
+        diffuseColor.rgb*=1.-.24*smoothstep(.06,.56,p.y);
       `);
   };
   return iris;
@@ -508,18 +534,26 @@ function eyebrows(head,skin,color,role) {
       }
       previous=row;
     }
-    const strokes=elder ? 59 : 96;
+    const strokes=elder ? 59 : 80;
     for(let i=0;i<strokes;i++) {
-      const t=clamp((i+.47*Math.sin(i*19.4))/(strokes-1),0,1);
-      const x=side*lerp(elder ? .024 : .019,.088,t),y=height(t,side)+(elder ? .0016 : .0024)*Math.sin(i*31.1);
-      const length=(.0038-.0019*t)*(.55+.45*Math.sin(i*5.41)**2);
-      const shift=side*(.0015+.0031*t);
+      const t=(i+.5)/strokes;
+      // Stratify roots across the brow. Wrapped sequences avoid drawing a sine wave
+      // along its bottom edge when viewed face-on.
+      const scatter=(i*.61803399+.19)%1;
+      const strand=(i*.41421356+.43)%1;
+      const half=thickness(t);
+      const x=side*lerp(elder ? .024 : .019,.088,t);
+      const rootY=height(t,side)+half*lerp(-.88,.26,scatter);
+      const shift=side*(.0008+.0047*t)*lerp(.76,1.10,strand);
+      const lift=half*lerp(.48,1.28,strand)*(1-.62*t);
+      const midY=rootY+lift*.66;
+      const halfStroke=lerp(.00017,.00034,strand)*(1-.35*t);
       const start=points.length/3;
-      for(const [dx,dy,shade,alpha] of [[-.00027,-.0012,.82,.81],[.00038,-.0012,.86,.86],
-        [shift+.00019,length,.68,.33],[shift-.00017,length,.64,.29]]) {
-        put(x+dx,y+dy,shade,alpha);
-      }
-      if(points.length/3-start===4) index.push(start,start+2,start+1,start,start+3,start+2);
+      for(const [dx,dy,alpha] of [[-halfStroke,rootY,.36],[halfStroke,rootY,.45],
+        [shift*.45-halfStroke*1.03,midY,.64],[shift*.45+halfStroke*1.03,midY,.64],
+        [shift,rootY+lift,.12]]) put(x+dx,dy,.72,alpha);
+      if(points.length/3-start===5)
+        index.push(start,start+2,start+1,start+1,start+2,start+3,start+2,start+4,start+3);
       else {
         points.length=start*3;
         tones.length=start*4;
@@ -671,7 +705,7 @@ export function buildAnatomicalHead(head,role,tone,style) {
   const material=new THREE.MeshStandardMaterial({color:tone,roughness:.75,vertexColors:true});
   if(animated) skinProgram(material);
   const skin=attach(head,geometry,material,"Sculpted face");
-  const eyes=eyesFor(head,eyeballMaterial(),animated);
+  const eyes=eyesFor(head,eyeballMaterial(animated),animated);
   eyebrows(head,geometry,style.hair,style.beard ? "merchant" : role);
   const wrapped=Boolean(style.headcloth);
   const hair=hairFinish(style.headcloth??style.hair,wrapped);
@@ -707,6 +741,10 @@ export function buildAnatomicalHead(head,role,tone,style) {
   skin.morphTargetDictionary.wide=3;
   const aim=new THREE.Vector2();
   const morph=skin.morphTargetInfluences;
+  // A relaxed upper lid partly covers the iris between blinks. Older merchants
+  // carry slightly more lid weight, while a full blink still reaches the seam.
+  const restingLid=role==="merchant" ? .17 : .11;
+  morph[1]=restingLid;
   const poseMouth=mouthInterior(head,geometry,mouth);
   poseMouth(morph);
   return {
@@ -723,7 +761,7 @@ export function buildAnatomicalHead(head,role,tone,style) {
       morph[3]=damp(morph[3],wide/total,34,dt);
       poseMouth(morph);
     },
-    blink(amount) { skin.morphTargetInfluences[1]=clamp(amount,0,1); },
+    blink(amount) { skin.morphTargetInfluences[1]=lerp(restingLid,1,clamp(amount,0,1)); },
     lookEyes(x,y,dt) {
       aim.x=damp(aim.x,.19*x,13,dt);
       aim.y=damp(aim.y,.16*y,13,dt);

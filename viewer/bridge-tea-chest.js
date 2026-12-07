@@ -39,6 +39,126 @@ function paperLabel(width,height,text,seal) {
   return new THREE.MeshStandardMaterial({map,roughness:.95});
 }
 
+function wrappingPaper() {
+  const canvas=document.createElement("canvas");
+  canvas.width=canvas.height=512;
+  const ctx=canvas.getContext("2d");
+  ctx.fillStyle="#f7efdf";
+  ctx.fillRect(0,0,512,512);
+  let seed=37641;
+  function sample() {
+    seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+    return seed/4294967296;
+  }
+  // Small, irregular fibres show through the soft folds under grazing light.
+  for(const ink of ["#705f4825","#aa997640","#fffff490"]) {
+    ctx.strokeStyle=ink;
+    ctx.lineWidth=.8;
+    ctx.beginPath();
+    for(let i=0;i<6800;i++) {
+      const x=sample()*512, y=sample()*512, angle=(sample()-.5)*2.3;
+      const length=1+sample()*5;
+      ctx.moveTo(x,y);
+      ctx.lineTo(x+length*Math.cos(angle),y+length*Math.sin(angle));
+    }
+    ctx.stroke();
+  }
+  function xy(radius,angle) {
+    return [256+radius*Math.cos(angle),256-radius*Math.sin(angle)];
+  }
+  // One dark tucked edge and one pale lip per pleat; draw past the rim
+  // into the annulus used by the UVs of the vertical side.
+  for(let i=0;i<12;i++) {
+    const theta=i*Math.PI/6;
+    const edge=theta+.045*Math.sin(3*theta+.8);
+    const start=xy(14+sample()*18,edge+.40);
+    const mid=xy(135,edge+.19);
+    const rim=xy(202,edge+.07);
+    const end=xy(251,edge+.01);
+    ctx.beginPath();
+    ctx.moveTo(...start);
+    ctx.quadraticCurveTo(...mid,...rim);
+    ctx.lineTo(...end);
+    ctx.quadraticCurveTo(...xy(186,edge+.12),...xy(104,edge+.25));
+    ctx.closePath();
+    ctx.fillStyle="#75644d45";
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(...start);
+    ctx.quadraticCurveTo(...mid,...rim);
+    ctx.lineTo(...end);
+    ctx.strokeStyle="#fffde990";
+    ctx.lineWidth=1.8;
+    ctx.stroke();
+  }
+  const texture=new THREE.CanvasTexture(canvas);
+  texture.colorSpace=THREE.SRGBColorSpace;
+  texture.anisotropy=4;
+  return texture;
+}
+
+// Fold the wrapper into the top of a pressed cake. The pleats wind inward
+// from the rim and flatten where the paper is gathered under the tie.
+function wrappedCake(exposedTop) {
+  const profile=[
+    // radius, height, fold depth, circumferential offset
+    [.060,-.0255,.0005,0], [.066,-.023,.0008,0],
+    [.069,-.015,.0009,.025], [.070,.015,.0014,.045], [.068,.023,.0018,.075],
+    [.061,.025,.0022,.13], [.043,.025,.0026,.21], [.022,.025,.0017,.32],
+    [.004,.024,.0005,.42],
+  ];
+  // Only six parcels expose their top. Adjacent cakes cover the tucked paper
+  // at the middle of each contact face on every lower layer.
+  const rings=exposedTop ? profile : profile.slice(0,6);
+  const sectors=exposedTop ? 48 : 24, folds=12;
+  const points=[], colors=[], uv=[], indices=[];
+  for (const [radius,height,depth,twist] of rings) {
+    for(let i=0;i<sectors;i++) {
+      const theta=2*Math.PI*i/sectors;
+      const angle=theta+twist+.045*Math.sin(3*theta+.8);
+      const crease=.5+.5*Math.cos(folds*theta);
+      const irregular=.0007*Math.cos(5*theta)+.0005*Math.sin(7*theta);
+      const r=radius+(irregular+depth*(crease-.5))*Math.min(1,radius/.04);
+      const top=Math.max(0,height/.025);
+      points.push(r*Math.cos(angle),height+top*depth*(crease-.5),r*Math.sin(angle));
+      const shade=.92+.08*crease-.048*Math.sin(2*theta+radius*15);
+      colors.push(shade,shade,shade);
+      const textureRadius=height>=.023 ? r/.068*.395 : .395+(.023-height)*1.87;
+      uv.push(.5+textureRadius*Math.cos(angle),.5+textureRadius*Math.sin(angle));
+    }
+  }
+  for(let row=0;row<rings.length-1;row++) for(let i=0;i<sectors;i++) {
+    const a=row*sectors+i, b=row*sectors+(i+1)%sectors;
+    indices.push(a,a+sectors,b, b,a+sectors,b+sectors);
+  }
+  if(exposedTop) {
+    const last=(rings.length-1)*sectors;
+    for(let i=1;i<sectors-1;i++) indices.push(last,last+i+1,last+i);
+  }
+  const geometry=new THREE.BufferGeometry();
+  geometry.setIndex(indices);
+  geometry.setAttribute("position",new THREE.Float32BufferAttribute(points,3));
+  geometry.setAttribute("color",new THREE.Float32BufferAttribute(colors,3));
+  geometry.setAttribute("uv",new THREE.Float32BufferAttribute(uv,2));
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+function bundleLashing(top) {
+  const bottom=.082, radius=.072, turn=.008;
+  // A tight cord follows a level lid, vertical sides and rounded corners.
+  // A stretched circular ring sinks into the stack between its poles.
+  const profile=[
+    [0,top+.003], [.049,top+.0018], [radius-turn,top+.001],
+    [radius,top-turn], [radius+.0007,(top+bottom)*.5], [radius,bottom+turn],
+    [radius-turn,bottom], [0,bottom-.001],
+    [-radius+turn,bottom], [-radius,bottom+turn], [-radius-.0007,(top+bottom)*.5],
+    [-radius,top-turn], [-radius+turn,top+.001], [-.049,top+.0018],
+  ];
+  const curve=new THREE.CatmullRomCurve3(profile.map(([x,y])=>new THREE.Vector3(x,y,0)),true);
+  return new THREE.TubeGeometry(curve,40,.0017,5,true);
+}
+
 export function buildTeaChest(surface) {
   const {halfX,halfZ,height}=teaChestSize;
   const chest=new THREE.Group(), lid=new THREE.Group(), contents=new THREE.Group(), latch=new THREE.Group();
@@ -51,7 +171,10 @@ export function buildTeaChest(surface) {
   const inside=surface("tea-wood",0xc19f75,.84,.97);
   const iron=new THREE.MeshStandardMaterial({color:0x49443d,roughness:.73,metalness:.58});
   const pin=new THREE.MeshStandardMaterial({color:0x766149,roughness:.64,metalness:.58});
-  const paper=[0xceab73,0xc6a173,0xd1b98c].map(color=>new THREE.MeshStandardMaterial({color,roughness:.98,flatShading:true}));
+  const wrap=wrappingPaper();
+  const paper=[0xd9bd8c,0xd0b487,0xd9c7a2].map(color=>new THREE.MeshStandardMaterial({
+    color,map:wrap,bumpMap:wrap,bumpScale:.0006,roughness:.96,vertexColors:true,
+  }));
   const cord=new THREE.MeshStandardMaterial({color:0x856740,roughness:.98});
   const label=paperLabel(192,168,"茶",true);
   const band=paperLabel(224,106,"茶餅",false);
@@ -110,6 +233,16 @@ export function buildTeaChest(surface) {
   stamp.rotation.z=-.044;
   stamp.castShadow=false;
 
+  // The hinge side faces down the street while the porter is carrying the box.
+  // Seat its merchant's mark between the two iron bands on a pinned wood tally.
+  const tallyY=.233, tallyZ=-endZ-.005;
+  block(chest,edge,.190,.111,.008,0,tallyY,tallyZ,.003);
+  const tally=mesh(chest,sideLabel,label,0,tallyY,tallyZ-.0045);
+  tally.rotation.y=Math.PI;
+  tally.scale.set(1.25,1.09,1);
+  tally.castShadow=false;
+  for(const x of [-.081,.081]) mesh(chest,nail,pin,x,tallyY,tallyZ-.005).scale.set(.75,.75,.28);
+
   lid.position.set(0,shoulder,lidBack);
   chest.add(lid);
   const lidDepth=2*endZ+.001;
@@ -119,6 +252,10 @@ export function buildTeaChest(surface) {
   }
   for(const x of [-.18,.18]) {
     block(lid,edge,.037,.013,lidDepth-.022,x,-.004,lidDepth*.5);
+    // The longitudinal battens hold the four transverse boards together.
+    // Leave their hinge leaves exposed and keep their crowns inside the closed hull.
+    block(lid,edge,.031,.007,lidDepth-.126,x,.033,lidDepth*.5+.047,.003);
+    for(const z of [.135,lidDepth-.046]) mesh(lid,nail,pin,x,.0355,z).scale.set(.73,.19,.73);
     block(lid,iron,.031,.004,.095,x,.033,.049,.0025);
     block(chest,iron,.031,.058,.006,x,shoulder-.029,lidBack-.006,.003);
     mesh(chest,barrel,iron,x,shoulder,lidBack-.006).rotation.z=Math.PI*.5;
@@ -135,17 +272,15 @@ export function buildTeaChest(surface) {
   chest.add(contents);
   for(const x of [-.178,0,.178]) block(contents,edge,.061,.062,.407,x,.090,0);
   block(contents,inside,2*(sideX-wall)-.008,.022,2*(endZ-wall)-.015,0,.129,0);
-  const loaf=new THREE.CylinderGeometry(.070,.065,.054,16,3);
-  const vertices=loaf.attributes.position;
-  for(let i=0;i<vertices.count;i++) {
-    const x=vertices.getX(i),z=vertices.getZ(i),y=vertices.getY(i);
-    const angle=Math.atan2(z,x);
-    const fold=1+.029*Math.cos(angle*5)+.016*Math.sin(angle*9+y*79);
-    vertices.setXYZ(i,x*fold,y+.002*Math.cos(angle*6)*Math.min(1,Math.hypot(x,z)/.05),z*fold);
-  }
-  loaf.computeVertexNormals();
-  const stringGeometry=new THREE.TorusGeometry(.0708,.00155,5,32);
-  const tie=new THREE.SphereGeometry(.004,9,6);
+  const topCake=wrappedCake(true), lowerCake=wrappedCake(false);
+  const cakeTop=layers=>.083+layers*.052;
+  const lashings={2:bundleLashing(cakeTop(2)),3:bundleLashing(cakeTop(3))};
+  const tie=new THREE.TorusGeometry(.004,.0016,6,14);
+  const tieEnds=new THREE.TubeGeometry(new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-.021,-.001,.003), new THREE.Vector3(-.011,.002,.005),
+    new THREE.Vector3(0,.002,0), new THREE.Vector3(.007,.004,-.001),
+    new THREE.Vector3(.017,0,-.009),
+  ]),14,.0015,5,false);
   for(let row=0;row<2;row++) for(let column=-1;column<=1;column++) {
     const order=row*3+column+1;
     const bundle=new THREE.Group();
@@ -154,17 +289,18 @@ export function buildTeaChest(surface) {
     contents.add(bundle);
     const layers=order===3 ? 2 : 3;
     for(let layer=0;layer<layers;layer++) {
-      const cake=mesh(bundle,loaf,paper[(order+layer)%3],0,.109+layer*.052,0);
+      const cake=mesh(bundle,layer===layers-1 ? topCake : lowerCake,paper[(order+layer)%3],0,.109+layer*.052,0);
       cake.rotation.y=.52*layer;
     }
-    const top=.085+layers*.052;
+    const top=cakeTop(layers);
     for(const angle of [.22,1.86]) {
-      const loop=mesh(bundle,stringGeometry,cord,0,(.082+top)*.5,0);
+      const loop=mesh(bundle,lashings[layers],cord,0,0,0);
       loop.rotation.y=angle;
-      loop.scale.y=(top-.082)*.5/.0708;
     }
-    mesh(bundle,tie,cord,.008,top+.002,.014).scale.set(1.5,.65,1.05);
-    const ticket=mesh(bundle,wrapLabel,band,0,top+.003,.010);
+    const knot=mesh(bundle,tie,cord,0,top+.004,0);
+    knot.rotation.set(-1.05,.16,.38);
+    mesh(bundle,tieEnds,cord,0,top+.004,0);
+    const ticket=mesh(bundle,wrapLabel,band,.003,top+.0012,.006);
     ticket.rotation.x=-Math.PI*.5;
     ticket.castShadow=false;
   }

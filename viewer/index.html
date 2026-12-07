@@ -55,6 +55,15 @@
     #missionInteract, #missionInspectChest, #missionJournal, #missionAnimal, #missionWorkshop, #missionYardAction,
     #missionCake, #missionShareCake, #missionFerry { min-height:44px; }
   }
+  #missionHud[data-folded] { width:max-content; max-width:calc(100vw - 58px); padding:7px 12px; }
+  #missionHud[data-folded] > :not(.mission-title):not(dialog):not(#missionSpeech):not(#missionStoneCharge) { display:none; }
+  #missionHud[data-folded] > header.mission-title { display:flex; }
+  #missionHud[data-folded] h1 { display:none; }
+  #missionHud[data-folded] .mission-kicker { font-size:12px; }
+  #missionFold { align-self:center; min-height:34px; }
+  #missionHud[data-folded] #missionSpeech { max-width:270px; }
+  #missionStoneCharge:not([hidden]) { display:block; font-weight:bold; color:#733a2d; padding:3px 0; }
+  #missionContext, #missionPebble { touch-action:none; user-select:none; -webkit-user-select:none; }
   #missionTouchPad { display:none; }
   @media (any-pointer:coarse) {
     #missionTouchPad:not([hidden]) { display:grid; grid-template-columns:repeat(3,44px);
@@ -273,11 +282,12 @@
   "./bridge-timber-gate.js": "./bridge-timber-gate.js?v=146",
   "./bridge-timber-porter.js": "./bridge-timber-porter.js?v=170",
   "./bridge-workyard.js": "./bridge-workyard.js?v=143",
-  "./bridge-mission.js": "./bridge-mission.js?v=176",
+  "./bridge-pebbles.js": "./bridge-pebbles.js?v=177",
+  "./bridge-mission.js": "./bridge-mission.js?v=177",
   "./bridge-parcel-motion.js": "./bridge-parcel-motion.js?v=173",
   "./bridge-street-route.js": "./bridge-street-route.js?v=1721",
   "./bridge-street-camera.js": "./bridge-street-camera.js?v=161",
-  "./bridge-tea-chest.js": "./bridge-tea-chest.js?v=159",
+  "./bridge-tea-chest.js": "./bridge-tea-chest.js?v=177",
   "./bridge-chest-transfer.js": "./bridge-chest-transfer.js?v=159",
   "./bridge-counter-delivery.js": "./bridge-counter-delivery.js?v=161",
   "./bridge-audio.js": "./bridge-audio.js?v=144",
@@ -294,10 +304,10 @@
   "./bridge-quests.js": "./bridge-quests.js?v=170",
   "./bridge-hands.js": "./bridge-hands.js?v=112",
   "./bridge-people.js": "./bridge-people.js?v=167",
-  "./bridge-head.js": "./bridge-head.js?v=1711",
+  "./bridge-head.js": "./bridge-head.js?v=1771",
   "./bridge-head-data.js": "./bridge-head-data.js?v=1612",
   "./bridge-street.js": "./bridge-street.js?v=168",
-  "./bridge-street-ground.js": "./bridge-street-ground.js?v=174",
+  "./bridge-street-ground.js": "./bridge-street-ground.js?v=177",
   "./bridge-flagstones.js": "./bridge-flagstones.js?v=174",
   "./bridge-foreground.js": "./bridge-foreground.js?v=131",
   "./bridge-boat.js": "./bridge-boat.js?v=156",
@@ -417,7 +427,7 @@
     });
   })();
 </script>
-<div id="seal">入卷 v1.75</div>
+<div id="seal">入卷 v1.76</div>
 <script id="sceneEntry" type="module">
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";

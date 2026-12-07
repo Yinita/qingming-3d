@@ -144,6 +144,7 @@ function paving(lane,origin,material,terrain,addSurface) {
   };
   const position=[],uv=[],color=[],indices=[];
   const joints=[],jointColor=[],jointIndices=[];
+  const polish=[];
   const grit=[];
   const pigment=new THREE.Color();
   const palette=[0x949e96,0x718781,0xa9b4ae,0xb4a58a,0x78868f,0x9e9d88,0xaba495];
@@ -157,21 +158,28 @@ function paving(lane,origin,material,terrain,addSurface) {
   function stone(u,v,width,length,height,gravel=false,gutter=false) {
     const [x,z]=point(u,v);
     if(canalDepth(origin,x,z)>waterHeight+.015) return;
-    const cuts=Array.from({length:4},()=>.045+random()*(lane.coursed && !gravel ? .147 : .22));
+    const slab=lane.coursed && !gravel;
+    // Cut sandstone is bedded in courses. Most corners remain square while
+    // occasional spalls open a wider joint exposing the underlying sand.
+    const cuts=Array.from({length:4},()=>{
+      const chip=random();
+      return slab ? .022+.13*chip**3 : .045+.22*chip;
+    });
     const [sw,se,ne,nw]=cuts;
-    const turn=(random()-.5)*(gravel ? 1.6 : lane.coursed ? .17 : .30);
+    const turn=(random()-.5)*(gravel ? 1.6 : lane.coursed ? .045 : .30);
     const ca=Math.cos(turn),sa=Math.sin(turn);
     const corners=[[-.5+sw,-.5],[.5-se,-.5],[.5,-.5+se],[.5,.5-ne],
       [.5-ne,.5],[-.5+nw,.5],[-.5,.5-nw],[-.5,-.5+sw]]
       .map(([a,b])=>{
-        const du=(a+(random()-.5)*.083)*width,dv=(b+(random()-.5)*.14)*length;
+        const du=(a+(random()-.5)*(slab ? .025 : .083))*width;
+        const dv=(b+(random()-.5)*(slab ? .035 : .14))*length;
         return [du*ca+dv*sa,-du*sa+dv*ca,random()];
       });
     const rim=lane.coursed && !gravel ? corners.flatMap(([du,dv,chip],i)=>{
       const corner=corners[i];
       if(i%2!==0) return [corner];
       const [nextU,nextV]=corners[i+1];
-      const along=.31+.34*chip, nick=.95-.13*chip**2;
+      const along=.31+.34*chip, nick=.994-.078*chip**3;
       return [corner,[THREE.MathUtils.lerp(du,nextU,along)*nick,
         THREE.MathUtils.lerp(dv,nextV,along)*nick,.43+.46*chip]];
     }) : corners;
@@ -186,9 +194,10 @@ function paving(lane,origin,material,terrain,addSurface) {
     const grainX=Math.cos(grainAngle)/textureMetres,grainY=Math.sin(grainAngle)/textureMetres;
     const wear=THREE.MathUtils.lerp(.16,.49,Math.abs(Math.sin(x*.83+z*.57)));
     // A tight lane of cleaner polished centers leaves dust in sheltered corners.
-    const traffic=lane.market ? 1-smoothstep(Math.abs(u),.41,1.91) : .30;
+    const traffic=slab ? 1-smoothstep(Math.abs(u)/lane.width,.18,.51) :
+      lane.market ? 1-smoothstep(Math.abs(u),.41,1.91) : .30;
     const lip=gravel ? .72 : lane.coursed ? .99 : .96;
-    const chipInset=lane.coursed && !gravel ? .085 : .135;
+    const chipInset=slab ? .035 : .135;
     const cornerWear=gravel ? height*.23 : lane.coursed ? .007 : .015;
     const n=rim.length, wrapSide=lane.coursed && !gravel;
     const supportsFoot=!gravel || (lane.coursed && Math.min(width,length)>.12);
@@ -198,7 +207,8 @@ function paving(lane,origin,material,terrain,addSurface) {
       const [u,v]=rim[i%n], [lastU,lastV]=rim[i-1];
       perimeter.push(perimeter.at(-1)+Math.hypot(u-lastU,v-lastV));
     }
-    function vertex(du,dv,y,shade,dust=0,edge) {
+    function vertex(du,dv,y,shade,dust=0,edge,polished=0) {
+      if(lane.coursed) polish.push(Math.round(255*traffic*polished));
       const [px,pz]=point(u+du,v+dv);
       position.push(px,terrain(px,pz)+y,pz);
       color.push(THREE.MathUtils.lerp(pigment.r,sediment.r,dust)*shade,
@@ -206,6 +216,29 @@ function paving(lane,origin,material,terrain,addSurface) {
         THREE.MathUtils.lerp(pigment.b,sediment.b,dust)*shade);
       if(edge===undefined) uv.push(mapU+du*grainX+dv*grainY,mapV+dv*grainX-du*grainY);
       else uv.push(mapU+edge/textureMetres,mapV+y/textureMetres);
+    }
+    const centreU=width*(random()-.5)*.37, centreV=length*(random()-.5)*.38;
+    const centreShade=.97+.14*random();
+    if(gravel && !supportsFoot) {
+      // A buried chip needs only an irregular foot, a broken shoulder and one
+      // off-centre summit. Keep the full sided mesh for walkable fragments.
+      const edge=mapU>.5 ? [0,1,3,5,6] : [0,2,4,5,7];
+      for(const i of edge) {
+        const [du,dv]=rim[i];
+        vertex(du,dv,-.004,.63,.55);
+      }
+      for(const i of edge) {
+        const [du,dv,chip]=rim[i], inset=.52+.26*chip;
+        vertex(du*inset,dv*inset,height*(.37+.34*chip),.79+.14*chip,.21);
+      }
+      const apex=position.length/3;
+      vertex(centreU,centreV,height,centreShade,.12);
+      const count=edge.length;
+      for(let i=0;i<count;i++) {
+        const a=offset+i,b=offset+(i+1)%count;
+        indices.push(a,a+count,b,b,a+count,b+count,apex,b+count,a+count);
+      }
+      return;
     }
     function edgeRing(place) {
       for(let i=0;i<sideSize;i++) place(...rim[i%n],wrapSide ? perimeter[i] : undefined);
@@ -223,17 +256,18 @@ function paving(lane,origin,material,terrain,addSurface) {
       const inset=lip-chip*chipInset;
       vertex(du*inset,dv*inset,height+du*tiltU+dv*tiltV-cornerWear*chip,.87+.19*chip,wear+.14*chip);
     }
-    const centreU=width*(random()-.5)*.37, centreV=length*(random()-.5)*.38;
-    const centreShade=.97+.14*random(), crown=height+(lane.coursed ? .0015 : .004);
+    // Millimetres of differential wear affect both the lit surface and the
+    // support triangles sampled by feet and wheels.
+    const crown=height+(slab ? .0015-.006*traffic : .004);
     const bevel=offset+3*sideSize, inside=bevel+n;
     if(!gravel) for(const [du,dv,chip] of rim) {
       const pu=du*.52+centreU*.48,pv=dv*.52+centreV*.48;
       const fracture=(lane.coursed ? .0035 : .009)*Math.sin(pu*19+pv*17+x*.21)*Math.cos(pu*13-pv*23);
       vertex(pu,pv,crown+pu*tiltU+pv*tiltV+fracture,
-        .93+.17*chip+.06*traffic,wear*(.6-.36*traffic));
+        .93+.17*chip+.06*traffic,wear*(.6-.36*traffic),undefined,.68+.19*chip);
     }
     const centre=position.length/3;
-    vertex(centreU,centreV,crown,centreShade+.08*traffic,wear*(.42-.24*traffic));
+    vertex(centreU,centreV,crown,centreShade+.08*traffic,wear*(.42-.24*traffic),undefined,gravel ? 0 : 1);
     for(let i=0;i<n;i++) {
       const j=(i+1)%n, a=offset+i,b=offset+(wrapSide ? i+1 : j);
       const sideA=a+sideSize,sideB=b+sideSize,topA=sideA+sideSize,topB=sideB+sideSize;
@@ -260,7 +294,7 @@ function paving(lane,origin,material,terrain,addSurface) {
       grit.push([u+du*spread,v+dv*spread,size,size*.74,size*.23]);
     }
     const start=joints.length/3;
-    const bands=lane.coursed ? [[0,.76],[.031,.61],[.073,.26],[.119,0]] : [[0,.59],[.034,.25],[.092,0]];
+    const bands=lane.coursed ? [[0,.61],[.013,.36],[.032,.14],[.061,0]] : [[0,.59],[.034,.25],[.092,0]];
     for(const [spread,opacity] of bands) for(const [du,dv,chip] of rim) {
       const radius=Math.max(.01,Math.hypot(du,dv));
       const r=1+spread*(.72+chip*.67)/radius;
@@ -280,7 +314,7 @@ function paving(lane,origin,material,terrain,addSurface) {
     for(let column=-lane.length*.5+random()*.65;column<lane.length*.5-.24;) {
       const length=Math.min((lane.coursed ? .50 : .37)+random()*.41,lane.length*.5-column);
       const v=column+length*.5;
-      const u=row+width*.5+Math.sin(v*.48)*(lane.coursed ? .10 : .29);
+      const u=row+width*.5+Math.sin(v*.48)*(lane.coursed ? .035 : .29);
       const edge=lane.width*.50-.23-.38*Math.sin(v*.68+1.1)*Math.cos(v*.23);
       const exposedEdge=Math.abs(row+width*.5)>.34*lane.width;
       const fadingEnd=Math.abs(v)>.39*lane.length;
@@ -293,7 +327,7 @@ function paving(lane,origin,material,terrain,addSurface) {
           const split=.36+random()*.21;
           stone(u-.019,v-length*(1-split)*.5,width-.044,length*split-.018,rise);
           stone(u+.023,v+length*split*.5,width-.051,length*(1-split)-.020,rise*.85);
-        } else stone(u,v,width-.022,length-.020,rise);
+        } else stone(u,v,width-(lane.coursed ? .012 : .022),length-(lane.coursed ? .014 : .020),rise);
       }
       else if(random()<.72) {
         stone(u-width*.13,v-length*.14,width*.44,length*.41,.016,true);
@@ -355,6 +389,7 @@ function paving(lane,origin,material,terrain,addSurface) {
   geometry.setAttribute("position",new THREE.Float32BufferAttribute(position,3));
   geometry.setAttribute("uv",new THREE.Float32BufferAttribute(uv,2));
   geometry.setAttribute("color",new THREE.Float32BufferAttribute(color,3));
+  if(lane.coursed) geometry.setAttribute("treadPolish",new THREE.Uint8BufferAttribute(polish,1,true));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
   const mesh=new THREE.Mesh(geometry,material);
@@ -365,8 +400,11 @@ function paving(lane,origin,material,terrain,addSurface) {
   contact.setAttribute("color",new THREE.Float32BufferAttribute(jointColor,4));
   contact.setIndex(jointIndices);
   contact.computeVertexNormals();
-  const seams=new THREE.Mesh(contact,new THREE.MeshStandardMaterial({vertexColors:true,transparent:true,
-    depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,roughness:.99}));
+  // Multiplicative contact darkening retains the photographed grit and the
+  // ground's lighting, including in overlaps between neighboring stones.
+  const seams=new THREE.Mesh(contact,new THREE.MeshBasicMaterial({vertexColors:true,transparent:true,
+    blending:THREE.CustomBlending,blendSrc:THREE.DstColorFactor,blendDst:THREE.OneMinusSrcAlphaFactor,
+    premultipliedAlpha:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1}));
   seams.name="Sediment at paving joints";
   seams.receiveShadow=true;
   seams.renderOrder=1;
@@ -428,8 +466,21 @@ function roadsideGrass(origin,terrain) {
 export function buildStreetGround(root,origin,surface,anchor,terrain) {
   const stone=surface("worn-stone",0xf9ffff,1.14,.94);
   stone.vertexColors=true;
-  const sandstone=surface("sandstone-approach",0xffffff,.86,.95);
+  const highRes=typeof location!=="undefined" && new URLSearchParams(location.search).get("quality")==="4k";
+  const sandstone=surface("sandstone-approach",0xffffff,.86,.95,highRes ? "sandstone-flagstone-4k" : null);
   sandstone.vertexColors=true;
+  sandstone.customProgramCacheKey=()=>"traffic-polished-sandstone";
+  sandstone.onBeforeCompile=shader=>{
+    shader.vertexShader=shader.vertexShader
+      .replace("#include <common>","#include <common>\nattribute float treadPolish; varying float wornFace;")
+      .replace("#include <begin_vertex>","#include <begin_vertex>\nwornFace=treadPolish;");
+    shader.fragmentShader=shader.fragmentShader
+      .replace("#include <common>","#include <common>\nvarying float wornFace;")
+      .replace("#include <roughnessmap_fragment>",`#include <roughnessmap_fragment>
+        roughnessFactor=mix(roughnessFactor,max(.40,roughnessFactor*.70),wornFace);`)
+      .replace("#include <normal_fragment_maps>",`#include <normal_fragment_maps>
+        normal=normalize(mix(normal,nonPerturbedNormal,.36*wornFace));`);
+  };
   stone.onBeforeCompile=shader=>{
     shader.fragmentShader=shader.fragmentShader
       .replace("#include <common>",`#include <common>
