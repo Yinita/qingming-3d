@@ -756,6 +756,67 @@ function handContact(arm,elbow,hand,point,pole) {
   };
 }
 
+function playerRailPose(figure,torsoPivot,head,limbs) {
+  const target=new THREE.Vector3(), root=new THREE.Vector3(), basis=new THREE.Matrix4();
+  const xAxis=new THREE.Vector3(), yAxis=new THREE.Vector3(), zAxis=new THREE.Vector3();
+  const turn=new THREE.Quaternion(), localY=new THREE.Vector3(0,1,0), localZ=new THREE.Vector3(0,0,1);
+  const palms=limbs.hands.map((hand,i)=>{
+    const side=i===0 ? -1 : 1;
+    const frames=[-1,1].map(outward=>{
+      // Fingers extend across the beam. Roll onto the heel on the little-finger
+      // side so the thumb clears the top while the fingertips curl over the lip.
+      xAxis.set(0,side,0);
+      yAxis.set(0,0,-outward);
+      zAxis.crossVectors(xAxis,yAxis);
+      return new THREE.Quaternion().setFromRotationMatrix(basis.makeBasis(xAxis,yAxis,zAxis))
+        .multiply(turn.setFromAxisAngle(localY,-side*.26))
+        .multiply(turn.setFromAxisAngle(localZ,-side*.70));
+    });
+    // The fingers hang over the outer bevel; the palm bears on its shoulder.
+    // Select a real vertex opposing that face instead of the fingertips below it.
+    const mesh=hand.group.children[0], vertices=mesh.geometry.attributes.position;
+    mesh.updateMatrix();
+    const point=new THREE.Vector3();
+    let minimum=Infinity;
+    for(let j=0;j<vertices.count;j++) {
+      target.fromBufferAttribute(vertices,j).applyMatrix4(mesh.matrix);
+      root.copy(target).applyQuaternion(frames[1]);
+      const projection=root.y+.40*root.z;
+      if(projection<minimum) { minimum=projection; point.copy(target); }
+    }
+    const set=handContact(limbs.arms[i],limbs.elbows[i],hand,point,new THREE.Vector3(side*.84,.76,.24));
+    return {point,frames,set};
+  });
+  function railPalm(i,out) {
+    return limbs.hands[i].group.localToWorld(out.copy(palms[i].point));
+  }
+  function restOnRail(railZ,topY,side,weight,time) {
+    if(weight<=0) return;
+    figure.getWorldPosition(root);
+    const distance=THREE.MathUtils.smoothstep(Math.abs(root.z-railZ),.43,.54);
+    const breath=Math.sin(time*1.26);
+    torsoPivot.position.z-=(.041+.046*distance)*weight;
+    torsoPivot.rotation.x-=(.275+.16*distance+.009*breath)*weight;
+    head.rotation.x+=(.115+.062*distance+.027*Math.sin(time*.67))*weight;
+    head.rotation.z+=.025*Math.sin(time*.53)*weight;
+    // Lift on the player's side first, reach above the beam, then bear weight.
+    // Reversing the same path clears the fingertips during release as well.
+    const reach=THREE.MathUtils.smoothstep(weight,.43,.84);
+    const settle=THREE.MathUtils.smoothstep(weight,.83,1);
+    const armWeight=THREE.MathUtils.smoothstep(weight,0,.53);
+    for(let i=0;i<palms.length;i++) {
+      const {set,frames}=palms[i];
+      limbs.arms[i].getWorldPosition(target);
+      // At 46 mm from the centre the rounded rail is 5 mm below its crown.
+      target.y=topY-.00491+.078*(1-settle);
+      target.z=railZ+side*(.046-.245*(1-reach));
+      set(target,frames[side<0 ? 0 : 1],armWeight);
+      limbs.hands[i].setGrip(.08-.06*weight);
+    }
+  }
+  return {restOnRail,railPalm};
+}
+
 const residentProfiles=[
   {skin:0xb08264,hair:0x372e26,head:[.94,.87,.89],jaw:.12,nose:1.10,shoulders:1.15,armWidth:1.05,sleeve:1.01,
     bun:.166,hem:.012,skirt:1.08,waist:1.12,cuff:.19,cheek:1.19,chin:1.12,binding:0x74614c,cord:0xc8a880,apron:0xc0a275,smile:.006,sash:.955,hairPart:.14,trousers:0x888b76},
@@ -1594,6 +1655,7 @@ export function riverWorker(parent, surface, role, residentHat=false, variant=0,
     effort=THREE.MathUtils.damp(effort,Number(walking),10,dt);
     carryWeight=THREE.MathUtils.damp(carryWeight,Number(carrying),15,dt);
     const balance=effort*(1-.65*carryWeight);
+    if(role==="player") torsoPivot.position.z=0;
     if(torso!==figure) {
       const roll=(shift?.side??0)+(shift?.plant??0),pitch=shift?.forward??0;
       torsoPivot.position.x=.014*balance*Math.sin(phase)+.065*roll;
@@ -1622,7 +1684,8 @@ export function riverWorker(parent, surface, role, residentHat=false, variant=0,
       if(carrying) set(grip.getWorldPosition(gripPosition),grip.getWorldQuaternion(gripFrame),carryWeight);
     }
   }
-  return {figure,limbs,straps,head,torsoPivot,holdKettle,reachHand,graspProp,poseFeet,poseSleeves,stand,walkBody,
+  const rail=role==="player" ? playerRailPose(figure,torsoPivot,head,limbs) : {};
+  return {figure,limbs,straps,head,torsoPivot,...rail,holdKettle,reachHand,graspProp,poseFeet,poseSleeves,stand,walkBody,
     face,blink:face?.blink,articulate:face?.articulate,lookEyes:face?.lookEyes,moisture:moisture.value,rainWear};
 }
 

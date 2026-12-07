@@ -93,7 +93,7 @@ function smallResidentGeometry(parts) {
   return mesh;
 }
 
-function characterParts(surface,hatted,variant,slope,yaw,distantMaterial=null) {
+function characterParts(surface,hatted,variant,slope,yaw,railPose,distantMaterial=null) {
   const temp=new THREE.Group();
   const worker=riverWorker(temp,surface,"resident",hatted,variant,!!distantMaterial);
   const height=slope===0 ? .009 : 0;
@@ -112,6 +112,23 @@ function characterParts(surface,hatted,variant,slope,yaw,distantMaterial=null) {
   rightElbow.rotation.set([-.72,-.13,-.17,-.81][variant],0,[.23,.07,.12,.31][variant]);
   const grips=[[.18,.34],[.37,.23],[.53,.18],[.24,.47]][variant];
   worker.limbs.hands.forEach((hand,i)=>hand.setGrip(grips[i]));
+  if(railPose==="indicate") {
+    worker.torsoPivot.rotation.set(-.12,-.10,.035);
+    worker.head.rotation.set(-.13,-.18,-.055);
+    right.rotation.set(1.36,-.15,.27,"YXZ");
+    rightElbow.rotation.set(.27,0,-.04);
+    worker.limbs.hands[1].group.rotation.set(.06,-.20,.16);
+    worker.limbs.hands[1].setGrip(.04);
+    left.rotation.set(.23,-.12,-.20);
+    leftElbow.rotation.set(.67,0,.10);
+  } else if(railPose==="watch") {
+    worker.torsoPivot.rotation.set(-.17,.11,-.047);
+    worker.head.rotation.set(-.22,.19,.04);
+    left.rotation.set(-.20,.12,-.11);
+    leftElbow.rotation.set(-.51,0,.10);
+    right.rotation.set(.12,-.09,.15);
+    rightElbow.rotation.set(.30,0,-.09);
+  }
   worker.figure.updateMatrixWorld(true);
   const headMeshes=new Set();
   if(!distantMaterial && slope===0) worker.head.traverse(node=>{if(node.isMesh) headMeshes.add(node);});
@@ -235,10 +252,10 @@ function residents(root,entries,surface,floor) {
   const headRotation=new THREE.Matrix4(), headAngles=new THREE.Euler(0,0,0,"YXZ");
   const anchorOffset=new THREE.Vector3();
   const nearby=new Set(), changedHeads=new Set();
-  const onStreet=entries.filter(o=>!o.bridge);
+  const turningHeads=entries.filter(o=>!o.bridge || o.railPose);
   const distantMaterial=distantResidentMaterial();
   for(const o of entries) {
-    const template=o.bridge ? [o.hatted,o.variant,o.slope*o.width/o.scale,o.yaw] : [o.hatted,o.variant,0,0];
+    const template=o.bridge ? [o.hatted,o.variant,o.slope*o.width/o.scale,o.yaw,o.railPose] : [o.hatted,o.variant,0,0,null];
     const shape=template.join(":");
     const key=[shape,Math.floor(o.x/15),Math.floor(o.z/12)].join(":");
     if(!templates.has(shape)) templates.set(shape,{near:characterParts(surface,...template),
@@ -262,7 +279,7 @@ function residents(root,entries,surface,floor) {
           pose.rotation.y=o.yaw;
           pose.scale.set(o.hidden ? 0 : o.width,o.hidden ? 0 : o.scale,o.hidden ? 0 : o.width);
           pose.updateMatrix();
-          if(pivot && !o.bridge && (o.look || o.nod)) {
+          if(pivot && (o.look || o.nod)) {
             headRotation.makeRotationFromEuler(headAngles.set(o.nod,o.look,0));
             anchorOffset.copy(pivot).applyMatrix4(headRotation).negate().add(pivot);
             headRotation.setPosition(anchorOffset);
@@ -275,7 +292,7 @@ function residents(root,entries,surface,floor) {
           update.add(mesh);
         };
         o.instances.push(place);
-        if(pivot && !o.bridge) {
+        if(pivot && (!o.bridge || o.railPose)) {
           (o.headInstances??=[]).push(()=>{
             writeMatrix();
             changedHeads.add(mesh);
@@ -365,7 +382,7 @@ function residents(root,entries,surface,floor) {
   sync();
   function updateHeads(dt,seconds,observer) {
     if(!observer) return;
-    for(const o of onStreet) {
+    for(const o of turningHeads) {
       if(!o.headInstances || o.hidden) continue;
       const dx=observer.x-o.x, dz=observer.z-o.z;
       const range=Math.hypot(dx,dz);
@@ -375,9 +392,13 @@ function residents(root,entries,surface,floor) {
       const interest=(1-THREE.MathUtils.smoothstep(range,2.8,6.2))*
         (1-THREE.MathUtils.smoothstep(Math.abs(angle),1.02,1.92));
       const idle=range<6.2 ? .046*Math.sin(seconds*.97+o.x*.85+o.z*.59) : 0;
-      const target=THREE.MathUtils.clamp(angle,-.41,.41)*interest+idle;
+      // On the crown a slow glance follows the river past the outstretched
+      // hand; the opposite onlooker looks down, then out over the water.
+      const watch=o.railPose && range<6.2;
+      const target=watch ? .135*Math.sin(seconds*.47+o.x) : THREE.MathUtils.clamp(angle,-.41,.41)*interest+idle;
+      const pitch=watch ? .071*Math.sin(seconds*.59+o.z) : .052*interest+idle*.63;
       o.look=THREE.MathUtils.damp(o.look??0,target,4.3,dt);
-      o.nod=THREE.MathUtils.damp(o.nod??0,.052*interest+idle*.63,3.8,dt);
+      o.nod=THREE.MathUtils.damp(o.nod??0,pitch,3.8,dt);
       if(range<6.2 || Math.abs(o.look)+Math.abs(o.nod)>.001) nearby.add(o);
       else {
         o.look=0;
@@ -616,7 +637,8 @@ export function createStreetScene(scene,objects,anchor,terrain) {
   const replacements=new Set();
   const people=[], treeObjects=[];
   const curb=bridgeRailOffset-.365;
-  const rail=[[-66.3,curb],[-63.7,-curb],[-60.1,curb],[-57.8,-curb],[-54.3,curb],[-50.7,-curb]];
+  const rail=[[-66.3,curb,-2.47],[-63.7,-curb,1.32],[-60.1,curb,-2.36,"indicate"],
+    [-57.8,-curb,.24,"watch"],[-54.3,curb,-2.19],[-50.7,-curb,Math.PI+.15]];
   const closeBridge=(x,z)=>Math.abs(x-anchor.x)<10.7 && Math.abs(z-anchor.z)<1.75;
   objects.forEach(o=>{
     if(o.label==="person"){
@@ -641,9 +663,9 @@ export function createStreetScene(scene,objects,anchor,terrain) {
       replacements.add(o.id);
     }
   });
-  for(const [i,[x,z]] of rail.entries()){
+  for(const [i,[x,z,yaw,railPose]] of rail.entries()){
     const slope=(bridgeDeckHeight(anchor,x+.05)-bridgeDeckHeight(anchor,x-.05))/.1;
-    people.push({x,z:z+anchor.z,y:bridgeDeckHeight(anchor,x),yaw:i%2===0 ? -.16 : Math.PI+.15,scale:.98,slope,
+    people.push({x,z:z+anchor.z,y:bridgeDeckHeight(anchor,x),yaw,railPose,scale:.98,slope,
       width:.82,robe:robes[i],hatted:i%3===0,variant:i%4,bridge:true});
   }
   const bank=[[-74.28,1.52],[-69.75,2.18],[-47.35,2.0],[-44.95,2.56],[-40.20,2.05]];

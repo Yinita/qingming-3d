@@ -12,9 +12,37 @@ export function setSurfaceTextureLoader(load) {
 }
 const finishSets=new Map();
 export const bridgeRailOffset=1.23;
+const bridgeSections=[-10.606,-2.62,3.62,10.606];
+const bridgePosts=[-10.52,-8.48,-6.51,-4.55,-2.62,-.58,1.55,3.62,5.55,7.42,9.35,10.52];
+const postCapHalfX=.0945, postCrownHalfX=.063, postCapDrop=.018;
+
 export function bridgeDeckHeight(anchor,x) {
   const u=x-anchor.x;
   return Math.max(0,Math.min(2.593,.3247*(u+10.607),.3711*(10.606-u)));
+}
+// Centerline height of the top bearing surface, with the post caps included.
+export function bridgeRailTop(anchor,x) {
+  const u=x-anchor.x;
+  if(!Number.isFinite(u) || u<bridgePosts[0]-postCapHalfX || u>bridgePosts.at(-1)+postCapHalfX)
+    return -Infinity;
+  for(const post of bridgePosts) {
+    const offset=Math.abs(u-post);
+    if(offset<=postCapHalfX) {
+      const bevel=Math.max(0,(offset-postCrownHalfX)/(postCapHalfX-postCrownHalfX));
+      return bridgeDeckHeight(anchor,anchor.x+post)+1.125-bevel*postCapDrop;
+    }
+  }
+  const slope=u<bridgeSections[1] ? .3247 : u>bridgeSections[2] ? -.3711 : 0;
+  return bridgeDeckHeight(anchor,x)+1+.065*Math.hypot(1,slope);
+}
+
+// True only when the whole contact footprint fits on one flat crown bay.
+export function bridgeRailClearSpan(anchor,x,halfWidth) {
+  const u=x-anchor.x;
+  if(!Number.isFinite(u) || !Number.isFinite(halfWidth) || halfWidth<0) return false;
+  const left=u-halfWidth,right=u+halfWidth;
+  return left>bridgeSections[1]+postCapHalfX && right<bridgeSections[2]-postCapHalfX &&
+    bridgePosts.every(post=>right<post-postCapHalfX || left>post+postCapHalfX);
 }
 const materialScale = {
   "tea-wood": 1.4, "rail-wood": 2.0, "stone-paving": 3.8,
@@ -164,6 +192,114 @@ export function detailedBox(w, h, d, material, radius = .013, phase = 0) {
   return geometry;
 }
 
+// Cross-sections in metres (across the bridge, vertical). The rounded top of the
+// handrail catches the light at hand height. The lower rail has planed corners.
+const handrailSection=[
+  [-.047,-.065],[.047,-.065],[.060,-.053],[.060,.034],[.056,.051],[.045,.061],
+  [.028,.065],[-.028,.065],[-.045,.061],[-.056,.051],[-.060,.034],[-.060,-.053],
+];
+const midrailSection=[
+  [-.049,-.0525],[.049,-.0525],[.060,-.042],[.060,.042],[.049,.0525],
+  [-.049,.0525],[-.060,.042],[-.060,-.042],
+];
+
+function joinedRail(section,length,metres,phase,handrail) {
+  const positions=[],uv=[],colours=[],indices=[];
+  const stations=[0,.10,.54,.91,1];
+  let perimeter=0;
+  for(let i=0;i<section.length;i++) {
+    const a=section[i], b=section[(i+1)%section.length];
+    const arc=Math.hypot(b[0]-a[0],b[1]-a[1]);
+    const start=positions.length/3;
+    for(const t of stations) {
+      const x=length*(t-.5);
+      for(const [edge,offset] of [[a,0],[b,arc]]) {
+        const [across,y]=edge;
+        positions.push(x,y,across);
+        uv.push(phase+x/metres,(perimeter+offset)/metres+phase*.37);
+        // Rubbed upper arrises stay lighter than the end seated in the post.
+        const shoulder=THREE.MathUtils.smoothstep(y,.025,.060);
+        const exposed=Math.sin(Math.PI*t);
+        const wear=handrail ? shoulder*(.075+.105*exposed) : .025*exposed;
+        const tone=.82+.042*Math.sin(phase*19)+.028*exposed;
+        colours.push(tone+wear*.87,tone+wear,tone+wear*1.06);
+      }
+    }
+    for(let j=0;j<stations.length-1;j++) {
+      const n=start+j*2;
+      indices.push(n,n+2,n+3,n,n+3,n+1);
+    }
+    perimeter+=arc;
+  }
+  // Both end faces are buried in the posts.
+  const geometry=new THREE.BufferGeometry();
+  geometry.setIndex(indices);
+  geometry.setAttribute("position",new THREE.Float32BufferAttribute(positions,3));
+  geometry.setAttribute("uv",new THREE.Float32BufferAttribute(uv,2));
+  geometry.setAttribute("color",new THREE.Float32BufferAttribute(colours,3));
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+// Shed rain from the cap in four planes. Each cap sits directly on its post,
+// with one narrow, sheltered undercut below the lip.
+function postCap(x,y,z,phase,metres) {
+  const rim=[
+    [.079,.076,1.035], [postCapHalfX,.092,1.049],
+    [postCapHalfX,.092,1.125-postCapDrop], [postCrownHalfX,.060,1.125],
+  ];
+  const positions=[],uv=[],indices=[],colour=[];
+  const corners=[[-1,-1],[-1,1],[1,1],[1,-1]];
+  function vertex(ring,corner) {
+    const [a,b,h]=rim[ring], [sx,sz]=corners[corner];
+    positions.push(x+sx*a,y+h,z+sz*b);
+    uv.push(phase+sx*a/metres,phase*.37+sz*b/metres+(h-1.125)/metres);
+    const shade=[.78,.88,.95,1.03][ring];
+    colour.push(shade,shade,shade*.98);
+  }
+  for(let k=0;k<3;k++) for(let face=0;face<4;face++) {
+    const i=positions.length/3,next=(face+1)%4;
+    vertex(k,face);vertex(k,next);vertex(k+1,next);vertex(k+1,face);
+    indices.push(i,i+1,i+2,i,i+2,i+3);
+  }
+  for(const [ring,order] of [[0,[3,2,1,0]],[3,[0,1,2,3]]]) {
+    const i=positions.length/3;
+    for(const corner of order) vertex(ring,corner);
+    indices.push(i,i+1,i+2,i,i+2,i+3);
+  }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute("position",new THREE.Float32BufferAttribute(positions,3));
+  g.setAttribute("uv",new THREE.Float32BufferAttribute(uv,2));
+  g.setAttribute("color",new THREE.Float32BufferAttribute(colour,3));
+  g.setIndex(indices);
+  g.computeVertexNormals();
+  return g;
+}
+
+// A flush hardwood pin locks the tenons through each post. Its outer face
+// stays inside the existing bridge-rail collision band.
+function railPin(x,y,z,side,phase) {
+  const positions=[x,y,z+side*.0004],uv=[phase,.5],indices=[];
+  const colours=[.65,.64,.60],radius=.014;
+  for(let i=0;i<10;i++) {
+    const angle=i*Math.PI/5,dx=radius*Math.cos(angle),dy=radius*Math.sin(angle);
+    positions.push(x+dx,y+dy,z);
+    uv.push(phase+dx*.9,.5+dy*.9);
+    colours.push(.75,.72,.66);
+  }
+  for(let i=0;i<10;i++) {
+    const a=i+1,b=1+(i+1)%10;
+    indices.push(0,side>0 ? a : b,side>0 ? b : a);
+  }
+  const g=new THREE.BufferGeometry();
+  g.setIndex(indices);
+  g.setAttribute("position",new THREE.Float32BufferAttribute(positions,3));
+  g.setAttribute("uv",new THREE.Float32BufferAttribute(uv,2));
+  g.setAttribute("color",new THREE.Float32BufferAttribute(colours,3));
+  g.computeVertexNormals();
+  return g;
+}
+
 export function buildWoodenBridge(group,center,surface) {
   const timber=surface("rail-wood",0xf7e7cf,.91);
   const fascia=surface("rail-wood",0xe4ceb1,.76);
@@ -178,7 +314,7 @@ export function buildWoodenBridge(group,center,surface) {
     part.setAttribute("color", new THREE.BufferAttribute(color, 3));
     list.push(part);
   };
-  const sections = [-10.606, -2.62, 3.62, 10.606];
+  const sections = bridgeSections;
   const intervals = [29, 23, 26];
   for (let k = 0; k < intervals.length; k++) {
     const a = sections[k], b = sections[k + 1];
@@ -190,18 +326,33 @@ export function buildWoodenBridge(group,center,surface) {
           angle, .70 + .25 * (.5 + .5 * Math.sin((i + k * 29) * 26.57)));
     }
     for (const side of [-1, 1]) {
-      for (const [y, depth] of [[-.09, .19], [.49, .105], [1.0, .13]]) {
-        add(trim, fascia, [Math.hypot(b - a, q(b) - q(a)), depth, .12],
-            (a + b) / 2, (q(a) + q(b)) / 2 + y, side * bridgeRailOffset, angle, .86);
-      }
+      add(trim,fascia,[Math.hypot(b-a,q(b)-q(a)),.19,.12],(a+b)/2,
+        (q(a)+q(b))/2-.09,side*bridgeRailOffset,angle,.86);
     }
   }
-  const postXs = [-10.52, -8.48, -6.51, -4.55, -2.62, -.58, 1.55, 3.62, 5.55, 7.42, 9.35, 10.52];
+  const postXs = bridgePosts;
+  // Seat one beam per bay. Keep the original center lines for grasping and collision.
+  for(let i=1;i<postXs.length;i++) {
+    const left=postXs[i-1]+.048,right=postXs[i]-.048;
+    const span=right-left,rise=q(right)-q(left),angle=Math.atan2(rise,span);
+    for(const side of [-1,1]) for(const handrail of [false,true]) {
+      const height=handrail ? 1 : .49;
+      const phase=i*.537+side*.891+height;
+      const rail=joinedRail(handrail ? handrailSection : midrailSection,Math.hypot(span,rise),
+        fascia.userData.tileMetres,phase,handrail);
+      rail.rotateZ(angle).translate(center.x+(left+right)*.5,(q(left)+q(right))*.5+height,
+        center.z+side*bridgeRailOffset);
+      trim.push(rail);
+    }
+  }
   for (const x of postXs) {
     const y = q(x);
     for (const z of [-bridgeRailOffset,bridgeRailOffset]) {
       add(trim, fascia, [.143, 1.15, .145], x, y + .51, z, 0, .86 + .09 * Math.sin(x * 4.6));
-      add(trim, fascia, [.189, .09, .184], x, y + 1.08, z, 0, .95);
+      trim.push(postCap(center.x+x,y,center.z+z,x*.413+z,fascia.userData.tileMetres));
+      for(const height of [.49,1]) for(const face of [-1,1]) {
+        trim.push(railPin(center.x+x,y+height,center.z+z+face*.0726,face,x*.38+height));
+      }
       if (y > .6 && Math.abs(x) > 3) {
         const footZ = z - Math.sign(z) * .17;
         add(trim, fascia, [.20, y, .215], x, y / 2 - .12, footZ, 0, .75);

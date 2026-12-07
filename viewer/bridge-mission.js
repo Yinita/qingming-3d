@@ -4,7 +4,7 @@ import { createBridgeWeather } from "./bridge-weather.js";
 import { buildFerryLanding, createFerry, ferryDeckHeight, ferryLandingMaterial } from "./bridge-ferry.js";
 import { createMissionTouchPad } from "./bridge-touch.js";
 import * as THREE from "three";
-import { bridgeDeckHeight, bridgeRailOffset, buildBridgeLook, createPlayLighting, createSurfaceLibrary, detailedBox } from "./bridge-look.js";
+import { bridgeDeckHeight, bridgeRailOffset, bridgeRailClearSpan, bridgeRailTop, buildBridgeLook, createPlayLighting, createSurfaceLibrary, detailedBox } from "./bridge-look.js";
 import { buildForeground, willowSites } from "./bridge-foreground.js";
 import { counterCeramics, riverWorker } from "./bridge-people.js";
 import { buildTea } from "./bridge-tea.js";
@@ -43,7 +43,9 @@ const counter = { x: -43.15, z: center.z - 1.35 };
 const receiving={x:counter.x-.44,y:.906,z:counter.z,yaw:0};
 const routeZ = center.z;
 const deliveryReach=2.35;
-const laneHalf=.63;
+const railHalfDepth=.073;
+const laneHalf=bridgeRailOffset-railHalfDepth-workerRadius;
+const loadedLaneHalf=.63;
 const mainCargoSize=teaChestSize;
 const {halfX:cargoWidth,halfZ:cargoDepth,height:cargoHeight}=mainCargoSize;
 // The back board sits against the robe; the crate rides directly behind it.
@@ -268,7 +270,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
     const z=routeZ+side*bridgeRailOffset;
     for(let i=0;i<railSections.length-1;i++){
       const a=center.x+railSections[i], b=center.x+railSections[i+1];
-      localColliders.push(city.box("bridge rail",a,b,z-.073,z+.073,
+      localColliders.push(city.box("bridge rail",a,b,z-railHalfDepth,z+railHalfDepth,
         Math.min(deck(a),deck(b))+.10,Math.max(deck(a),deck(b))+1.12));
     }
   }
@@ -395,6 +397,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
       <button id="missionShareCake" type="button" hidden aria-keyshortcuts="H">分给采买客 H</button>
       <button id="missionReplay" type="button" hidden aria-haspopup="dialog"
         aria-controls="missionRestartDialog">再玩一次</button>
+      <button id="missionRailRest" type="button" aria-keyshortcuts="E" hidden>扶栏看河 E</button>
       <button id="missionPebble" type="button" hidden aria-keyshortcuts="F" title="轻点投石，按住蓄力后松手打水漂">投石 F · 长按打水漂</button>
       <button id="missionMooring" hidden>拉缆绳 R</button>
       <button id="missionAnimal" hidden type="button" aria-keyshortcuts="P">伸手 P</button>
@@ -445,6 +448,9 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
   const tools=byId("missionTools");
   const soundButton=tools.querySelector("#missionSound");
   const weatherButton=byId("missionWeather"),weatherStatus=byId("missionRainStatus");
+  const railRestButton=byId("missionRailRest");
+  const railHint="拖动视角看河，按 E 或走动松手。";
+  let railRest=null, railWeight=0, railLookYaw=0;
   const journalButton=tools.querySelector("#missionJournal");
   document.body.appendChild(tools);
   document.body.appendChild(restartDialog);
@@ -581,7 +587,10 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
     foldButton.setAttribute("aria-expanded",String(!folded));
     foldButton.textContent=folded ? "展开面板" : "收起面板";
   }
-  foldButton.onclick=()=>foldHud(!labels.hasAttribute("data-folded"));
+  foldButton.onclick=()=>{
+    if(railRest?.active) railRest.restoreHud=false;
+    foldHud(!labels.hasAttribute("data-folded"));
+  };
   teaRoom.restore(state.teaServed===true,elapsed,{alreadyDrunk:state.teaDrunk===true});
   let ferryViewPausedAt=null, freightViewPausedAt=null;
   let deliveryTime = -10;
@@ -815,7 +824,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
       guideFreight && freightStage()!=="delivered";
     const atRoom=view==="mission" && !showStart && !restartDialog.open && phase==="delivered" &&
       guideRoom && !teaRoom.atDoor(player) && !teaRoom.contains(player.x,player.z);
-    if(passengerCarrier() || teaRoom.chairActive() || inspectingChest || chestFraming>.12 || chestTransfer.action ||
+    if(railRest?.active || passengerCarrier() || teaRoom.chairActive() || inspectingChest || chestFraming>.12 || chestTransfer.action ||
       selfDelivering() || well.active() || irrigation.locked() || harvest.locked() || grain.locked() || stock.locked() || stock.held() && !toStockBank) {
       freightRoute.hide();
       groundMarker.visible=beacon.visible=startPillar.visible=false;
@@ -1285,6 +1294,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
   }
 
   function restart() {
+    leaveRail(true);
     foldHud(false);
     cancelStoneCharge();
     stones.reset();
@@ -1353,6 +1363,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
   }
 
   function undo() {
+    leaveRail(true);
     if(!previous || market.sharing() || passengerCarrier() || freightTransfer || teaRoom.drinking() ||
       chestTransfer.action || counterDelivery.action || well.active() || stock.held() || irrigation.held() ||
       irrigation.locked() || harvest.locked() || grain.locked() || gardenTrade.busy()) return;
@@ -1495,11 +1506,11 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
     canvas.focus({preventScroll:true});
   }
 
-  function freeForStreetWork(withGardenCarry=false) {
+  function freeForStreetWork(withGardenCarry=false,allowCourier=false) {
     return view==="mission" && !showStart && !restartDialog.open && !hasCargo() &&
       !irrigation.locked() && !harvest.locked() && !grain.locked() && !gardenTrade.busy() &&
       (withGardenCarry || !irrigation.held() && !harvest.held()) &&
-      state.phase!=="courier" && !passengerCarrier() && !yard.active() && !backlane.busy() &&
+      (allowCourier || state.phase!=="courier") && !passengerCarrier() && !yard.active() && !backlane.busy() &&
       !teaRoom.chairActive() && !teaRoom.pushing() && !inspectingChest && !chestTransfer.action &&
       !counterDelivery.action && !market.sharing() && !freightTransfer && !Number.isFinite(teaShotStart);
   }
@@ -2079,11 +2090,47 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
     ui();
     canvas.focus({preventScroll:true});
   }
+  function railSideInReach() {
+    const lateral=player.z-routeZ, side=Math.sign(lateral);
+    if(Math.abs(lateral)<.69 || Math.abs(lateral)>laneHalf+.001 || !bridgeRailClearSpan(center,player.x,.27) ||
+      -Math.cos(player.yaw)*side<.63 || !freeForStreetWork(false,true) || !journal.panel.hidden ||
+      well.active() || stock.held() || grain.held() || hasParcel()) return 0;
+    return side;
+  }
+
+  function leaveRail(immediate=false) {
+    if(!railRest) return;
+    if(railRest.active && railRest.restoreHud) foldHud(false);
+    if(railRest.active && hint.textContent===railHint) hint.textContent=railRest.previousHint;
+    railRest.active=false;
+    if(immediate) { railRest=null; railWeight=0; }
+  }
+
+  function useRail() {
+    if(railRest?.active) {
+      leaveRail();
+    } else {
+      const side=railSideInReach();
+      if(!side) return;
+      railLookYaw=0;
+      railRest={active:true,side,railZ:routeZ+side*bridgeRailOffset,topY:bridgeRailTop(center,player.x),
+        yaw:side<0 ? 0 : Math.PI,pitch:firstPerson ? -.51 : -.21,touched:false,
+        restoreHud:!labels.hasAttribute("data-folded"),previousHint:hint.textContent};
+      foldHud(true);
+      hint.textContent=railHint;
+    }
+    clearPlayerControl();
+    ui();
+    canvas.focus({preventScroll:true});
+  }
+  railRestButton.onclick=useRail;
+
   function contextAction() {
     if(view!=="mission" || awaitingStart() || restartDialog.open || !journal.panel.hidden ||
       teaRoom.pushing() || teaRoom.drinking()) return null;
     if(chestTransfer.action || selfDelivering()) return null;
     if(Number.isFinite(teaShotStart)) return teaButton;
+    if(railRest?.active) return railRestButton;
     if(inspectingChest) return inspectChestButton;
     if(yard.active()) return yardButton;
     if(well.active()) return wellButton.hidden ? null : wellButton;
@@ -2114,7 +2161,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
     const workshopPriority=workshopButton.textContent.includes("油灯") ? distance(player,workshop.lampAt)<.63 : true;
     return [repairButton,timberPorterButton,supplierButton,consignmentButton,ferryButton,freightButton,crate,pailButton,wellButton,stockButton,gardenButton,harvestButton,seatButton,roomTeaButton,doorButton,yardButton,
       workshopPriority ? workshopButton : null,joinerButton,workshopButton,
-      cakeButton,shareCakeButton,teaButton,talkButton,animalButton,steamerButton,interactButton,mooringButton,pebbleButton]
+      cakeButton,shareCakeButton,teaButton,talkButton,animalButton,steamerButton,railRestButton,interactButton,mooringButton,pebbleButton]
       .find(control=>control && !control.hidden && !control.disabled)??null;
   }
 
@@ -2574,6 +2621,8 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
     byId("missionCamera").textContent = firstPerson ? "切换第三人称" : "切换第一人称";
     switchButton.textContent = view === "missionScroll" ? "返回桥头" : "查看任务画卷";
     byId("missionRailReveal").hidden = view !== "missionScroll" && (view !== "mission" || showStart);
+    railRestButton.hidden=!(railRest?.active || railSideInReach());
+    railRestButton.textContent=railRest?.active ? "松开桥栏 E" : "扶栏看河 E";
     pebbleButton.hidden = !canAimStone();
     pebbleButton.disabled = !canThrowStone();
     mooringButton.hidden=!byMooring();
@@ -2662,6 +2711,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
   }
   byId("missionRailReveal").onclick = () => {
     clearPlayerControl();
+    leaveRail(true);
     revealDialog.showModal();
     if (!revealFrame.hasAttribute("src")) revealFrame.src = "./rail-reveal.html?embedded&v=3";
     else sendCratePose(true);
@@ -2707,6 +2757,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
   }
 
   function setView(mode) {
+    if(mode!==view) leaveRail(true);
     if(mode!==view) foldHud(false);
     cancelStoneCharge();
     view = mode;
@@ -2848,6 +2899,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
     }
 
     elapsed += dt;
+    if(railRest?.active && !journal.panel.hidden) { leaveRail(); ui(); }
     tea.update(elapsed);
     let walking = false;
     const skipResult=stones.update(elapsed);
@@ -2990,6 +3042,16 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
                  Number(input.has("a") || input.has("arrowleft") || input!==noInput && touchPad.move("a"));
       const dz = Number(input.has("w") || input.has("arrowup") || input!==noInput && touchPad.move("w")) -
                  Number(input.has("s") || input.has("arrowdown") || input!==noInput && touchPad.move("s"));
+      if(railRest?.active) {
+        if(dx || dz) {
+          leaveRail();
+          ui();
+        } else {
+          const turn=railRest.yaw+railLookYaw-player.yaw;
+          player.yaw+=Math.atan2(Math.sin(turn),Math.cos(turn))*(1-Math.exp(-8*dt));
+          player.pitch=THREE.MathUtils.damp(player.pitch,railRest.pitch,7,dt);
+        }
+      }
       if(well.active()) {
         const planted=!well.operating() && gait.inspect().feet.every(foot=>foot.planted);
         const event=well.frame(dt,dz,player,bodyYaw,planted);
@@ -3177,7 +3239,10 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
           (x,z)=>{
             const escaping=looseCargo.enabled && distance(player,state.crate)<harnessBack+.21 &&
               Math.hypot(x-state.crate.x,z-state.crate.z)>distance(player,state.crate);
-            return canStep(x,z,clearance,escaping ? looseCargo : null) && !cargoCollision(x,z,bodyYaw) &&
+            // Allow a pack picked up beside the rail to turn and step back into the freight lane.
+            const packFitsLane=!hasCargo() || !onBridge(x,z) ||
+              Math.abs(z-routeZ)<=Math.max(loadedLaneHalf,Math.abs(player.z-routeZ));
+            return packFitsLane && canStep(x,z,clearance,escaping ? looseCargo : null) && !cargoCollision(x,z,bodyYaw) &&
               (!stock.held() || stock.canStep(x,z,player)) && irrigation.fits(x,z,bodyYaw);
           });
         streetVelocity.set((player.x-oldX)/dt,(player.z-oldZ)/dt);
@@ -3221,6 +3286,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
         weightShift.side=damp(weightShift.side,clamp((ax*cos-az*sin)*.012,-.09,.09),12,dt);
         weightShift.forward=damp(weightShift.forward,clamp((-ax*sin-az*cos)*.010,-.095,.095),12,dt);
       }
+      if(railRest?.active) heading=railRest.yaw;
       if(well.active()) heading=well.station.yaw;
       if(irrigation.locked()) heading=irrigation.bodyYaw();
       else if(firstPerson && irrigation.held()) heading=player.yaw;
@@ -3331,6 +3397,12 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
           cameraGoal.y=lerp(cameraGoal.y,cameraY+2.02,stockFraming);
           cameraGoal.z=lerp(cameraGoal.z,player.z+2.79,stockFraming);
         }
+        if(railRest && railWeight>.005) {
+          // Look across the hands from the walkway, keeping the normal swept camera collision.
+          cameraGoal.x=lerp(cameraGoal.x,player.x-1.49*railRest.side+.50*cameraSide.x*railLookYaw,railWeight);
+          cameraGoal.y=lerp(cameraGoal.y,cameraY+1.96-player.pitch*.33,railWeight);
+          cameraGoal.z=lerp(cameraGoal.z,player.z-.92*railRest.side,railWeight);
+        }
         const seatFraming=chairBefore ? teaRoom.chair.weight : 0;
         if(seatFraming>0) {
           // Orbit from the open side of the seat, away from the close right wall.
@@ -3343,19 +3415,19 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
           cameraGoal.z=lerp(cameraGoal.z,z,seatFraming);
         }
         const allowShoulder=!chairBefore && !aboard && !yard.active() && sawFraming<.12 && !pushingDoor && stockFraming<.25;
-        const rig=streetCamera.place(camera.position,dt,cameraPivot,cameraGoal,cameraSide,offset*(1-seatFraming)*(1-stockFraming),
+        const rig=streetCamera.place(camera.position,dt,cameraPivot,cameraGoal,cameraSide,offset*(1-seatFraming)*(1-stockFraming)*(1-railWeight),
           vx,vz,allowShoulder);
         cameraObstacle=rig.obstacle;
         boomLength=rig.distance;
         const nearBody=indoors ? (allowShoulder ? .43 : .53) : .75;
         nearAvatar=boomLength<nearBody+(nearAvatar ? .066 : 0);
         cameraClose=nearAvatar;
-        const lookAhead=lerp(2,.83,sawFraming);
+        const lookAhead=lerp(lerp(2,.83,sawFraming),.79,railWeight);
         const lookX=lerp(player.x+cameraForward.x*lookAhead,player.x-.23,seatFraming);
         const lookY=cameraY+lerp(1.05+lookPitch*2.3,1.19,seatFraming);
         const lookZ=lerp(player.z+cameraForward.z*lookAhead+.31*wellFraming,player.z-.16,seatFraming);
         camera.lookAt(lerp(lookX,(player.x+stock.dock.x)*.5,stockFraming),
-          lerp(lookY,y+.79,stockFraming),lerp(lookZ,stock.dock.z-.30,stockFraming));
+          lerp(lerp(lookY,y+.79,stockFraming),cameraY+1.18+player.pitch*.6,railWeight),lerp(lookZ,stock.dock.z-.30,stockFraming));
       }
       if (Number.isFinite(teaShotStart)) {
         const t = elapsed - teaShotStart;
@@ -3416,7 +3488,13 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
     const riding=Boolean(carrier);
     const pushingHand=view==="mission" && firstPerson ? teaRoom.pushHand() : undefined;
     for(let i=0;i<2;i++) playerBody.limbs.arms[i].visible=pushingHand===undefined || i===pushingHand;
-    showGreetingArms(view==="mission" && firstPerson && (!!animalGesture || stones.held.visible || stones.sidearm || market.sharing() || riding ||
+    if(railRest) {
+      const turn=bodyYaw-railRest.yaw;
+      const aligned=THREE.MathUtils.smoothstep(Math.cos(turn),.75,.995);
+      railWeight=THREE.MathUtils.damp(railWeight,railRest.active ? aligned : 0,railRest.active ? 5 : 12,dt);
+      if(!railRest.active && railWeight<.005) leaveRail(true);
+    }
+    showGreetingArms(view==="mission" && firstPerson && (railWeight>.005 || !!animalGesture || stones.held.visible || stones.sidearm || market.sharing() || riding ||
       yard.active() || stock.held() || irrigation.held() || irrigation.locked() || garden.reach(player,bodyYaw)>.01 ||
       shed.handWeight(player,bodyYaw)>.01 || harvest.held() || harvest.locked() || grain.locked() ||
       well.operating() || backlane.busy() || teaRoom.pushing() || teaRoom.drinking() || freightHeld || freightTransfer));
@@ -3511,6 +3589,13 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
     if(view==="mission") {
       teaRoom.poseDoor(playerBody);
       teaRoom.poseDrink(playerBody);
+    }
+    if(railRest && railWeight>.005) {
+      playerBody.restOnRail(railRest.railZ,railRest.topY,railRest.side,railWeight,elapsed);
+      if(railRest.active && !railRest.touched && railWeight>.92) {
+        railRest.touched=true;
+        audio.play("wood",player.x,railRest.railZ,.075,"railTouch");
+      }
     }
     if(transfer) poseChestLift(transfer,crouch);
     if(view==="mission" && (freightHeld || freightTransfer)) poseParcel();
@@ -3632,6 +3717,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
     streetCamera.reset();
     nearAvatar=false;
     firstPerson = !firstPerson;
+    if(railRest?.active) railRest.pitch=firstPerson ? -.51 : -.21;
     ui();
   }
 
@@ -3872,6 +3958,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
   byId("missionUndo").onclick = undo;
   function requestRestart(trigger) {
     if(restartDialog.open) return;
+    leaveRail(true);
     closeChest(true);
     yard.release();
     document.body.classList.remove("yard-hauling");
@@ -3955,6 +4042,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
       return;
     }
     if(awaitingStart()) return;
+    if(railRest?.active && e.code==="Escape") {useRail();return;}
     if((chestTransfer.action || selfDelivering()) && e.code!=="KeyV") return;
     if(stock.held() && e.code==="Escape") {leaveStock();return;}
     if(stock.held() && !["KeyT","KeyV"].includes(e.code)) return;
@@ -4020,6 +4108,11 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
     },
     turn(dx, dy) {
       if (view !== "mission" || restartDialog.open || awaitingStart() || backlane.locked()) return;
+      if(railRest?.active) {
+        railLookYaw=THREE.MathUtils.clamp(railLookYaw-dx*.0044,-.86,.86);
+        railRest.pitch=THREE.MathUtils.clamp(railRest.pitch-dy*.0039,-.93,.35);
+        return;
+      }
       if(well.active()) {
         if(well.operating()) {
           wellLookYaw=THREE.MathUtils.clamp(wellLookYaw-dx*.0039,-.55,.55);
@@ -4054,6 +4147,8 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
       teaStock:state.stock, supplierStock:state.supplierStock, log:state.log.map(entry=>({...entry})), view, firstPerson,
       player: { ...player, y: ferry.active() ? ferry.rider.y : teaRoom.chairActive() ? teaRoom.chair.y : floor(player.x,player.z) },
       crateState:{...state.crate}, crate: [crateMesh.position.x, crateMesh.position.y, crateMesh.position.z],
+      railRest:{active:!!railRest?.active,weight:railWeight,side:railRest?.side,railZ:railRest?.railZ,topY:railRest?.topY,
+        palms:railWeight>.005 ? [0,1].map(i=>playerBody.railPalm(i,new THREE.Vector3()).toArray()) : []},
       teaChest:{...chest.inspect(),active:inspectingChest,framing:chestFraming,lidSolid:looseLid.enabled},
       chestTransfer:chestTransfer.action ? {kind:chestTransfer.action.kind,
         stage:chestTransfer.action.stage,...chestTransfer.pose} : null,

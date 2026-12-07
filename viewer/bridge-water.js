@@ -252,6 +252,7 @@ export function buildCanal(parent, origin, piers, hull, hullMotion) {
       const width=Math.min(960,Math.max(320,Math.round(size.x*.25)));
       const height=Math.min(640,Math.max(180,Math.round(width*size.y/size.x)));
       if (target.width!==width || target.height!==height) target.setSize(width,height);
+      mirror.userData.residentRasterHeight=height;
       camera.getWorldDirection(direction);
       mirror.position.copy(camera.position);
       mirror.position.y=2*waterHeight-mirror.position.y;
@@ -269,6 +270,7 @@ export function buildCanal(parent, origin, piers, hull, hullMotion) {
       const width=Math.min(1152,Math.max(480,Math.round(size.x*.3)));
       const height=Math.min(720,Math.max(270,Math.round(width*size.y/size.x)));
       if (refraction.width!==width || refraction.height!==height) refraction.setSize(width,height);
+      refractedCamera.userData.residentRasterHeight=height;
       refractedCamera.position.copy(camera.position);
       refractedCamera.quaternion.copy(camera.quaternion);
       refractedCamera.updateMatrixWorld();
