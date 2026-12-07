@@ -8,7 +8,8 @@ const reset = byId("railReset");
 const baseline = byId("railBaseline");
 const position = byId("railPosition");
 
-if (new URLSearchParams(location.search).has("embedded")) {
+const embedded = parent !== window && new URLSearchParams(location.search).has("embedded");
+if (embedded) {
   document.documentElement.dataset.embedded = "";
   window.addEventListener("keydown", event => {
     if (event.key === "Escape") parent.postMessage("qingming-close-rail-reveal", location.origin);
@@ -27,7 +28,7 @@ async function start() {
   status.hidden = false;
   retry.hidden = true;
   try {
-    const names = ["b3", "telea", "reference", "p3"];
+    const names = ["b3", "b3_profile", "telea", "reference", "p3"];
     const [data, ...images] = await Promise.all([
       fetch("./rail-reveal/data.json?v=1").then(response => {
         if (!response.ok) throw new Error("Rail reveal data unavailable");
@@ -96,11 +97,17 @@ function configure(data, atlases) {
     running = 0;
   }
 
-  pose.oninput = () => { stop(); show(Number(pose.value)); };
-  baseline.onchange = () => show(Number(pose.value));
-  reset.onclick = () => { stop(); show(0); };
-  move.onclick = () => {
+  const follow = byId("railFollow");
+  let missionFrame = 0;
+  function preview() {
     stop();
+    follow.checked = false;
+  }
+  pose.oninput = () => { preview(); show(Number(pose.value)); };
+  baseline.onchange = () => show(Number(pose.value));
+  reset.onclick = () => { preview(); show(0); };
+  move.onclick = () => {
+    preview();
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
       show(last);
       return;
@@ -116,6 +123,20 @@ function configure(data, atlases) {
     running = requestAnimationFrame(tick);
   };
   show(0);
+  if (embedded) {
+    byId("railLink").hidden = false;
+    follow.onchange = () => {
+      if (follow.checked) { stop(); show(missionFrame); }
+    };
+    window.addEventListener("message", event => {
+      if (event.origin !== location.origin || event.source !== parent ||
+          event.data?.type !== "qingming-crate-pose" || !Number.isFinite(event.data.fraction)) return;
+      missionFrame = Math.round(last * Math.min(1, Math.max(0, event.data.fraction)));
+      if (event.data.opening) follow.checked = true;
+      if (follow.checked) { stop(); show(missionFrame); }
+    });
+    parent.postMessage("qingming-rail-ready", location.origin);
+  }
 }
 
 retry.onclick = start;

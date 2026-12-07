@@ -18,6 +18,9 @@ button, select { min-height: 38px; font: inherit; color: inherit; border: 1px so
 button { cursor: pointer; }
 button:disabled { cursor: default; opacity: .55; }
 #railMove { background: #72382b; color: #fff6e6; border-color: #72382b; }
+#railLink:not([hidden]) { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 14px; margin-bottom:8px; }
+#railLink label { white-space:nowrap; }
+#railLink span { font-size:.875rem; color:#514939; }
 .trajectory { display: flex; flex: 1 1 220px; gap: 8px; align-items: center; white-space: nowrap; }
 input { min-width: 0; flex: 1; accent-color: #72382b; }
 output { min-width: 3em; }

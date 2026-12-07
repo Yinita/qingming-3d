@@ -283,7 +283,7 @@
   "./bridge-timber-porter.js": "./bridge-timber-porter.js?v=170",
   "./bridge-workyard.js": "./bridge-workyard.js?v=143",
   "./bridge-pebbles.js": "./bridge-pebbles.js?v=177",
-  "./bridge-mission.js": "./bridge-mission.js?v=177",
+  "./bridge-mission.js": "./bridge-mission.js?v=178",
   "./bridge-parcel-motion.js": "./bridge-parcel-motion.js?v=173",
   "./bridge-street-route.js": "./bridge-street-route.js?v=1721",
   "./bridge-street-camera.js": "./bridge-street-camera.js?v=161",
@@ -409,25 +409,10 @@
   </div>
 </nav>
 <dialog id="railRevealDialog" aria-label="移箱见栏">
-  <form method="dialog" class="rail-dialog-bar"><button type="submit">返回任务画卷</button></form>
+  <form method="dialog" class="rail-dialog-bar"><button type="submit">返回试玩</button></form>
   <iframe title="移箱见栏 · 真画对比"></iframe>
 </dialog>
-<script>
-  (() => {
-    const dialog = document.getElementById("railRevealDialog");
-    const frame = dialog.querySelector("iframe");
-    document.addEventListener("click", event => {
-      if (!event.target.closest("#missionRailReveal")) return;
-      if (!frame.hasAttribute("src")) frame.src="./rail-reveal.html?embedded";
-      dialog.showModal();
-    });
-    window.addEventListener("message", event => {
-      if (event.origin === location.origin && event.source === frame.contentWindow &&
-          event.data === "qingming-close-rail-reveal" && dialog.open) dialog.close();
-    });
-  })();
-</script>
-<div id="seal">入卷 v1.76</div>
+<div id="seal">入卷 v1.77</div>
 <script id="sceneEntry" type="module">
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -753,7 +738,9 @@ function clearWalkSpawn() {
   }
 }
 const keys = new Set();
-addEventListener("keydown", e => keys.add(e.key.toLowerCase()));
+addEventListener("keydown", e => {
+  if (!document.getElementById("railRevealDialog").open) keys.add(e.key.toLowerCase());
+});
 addEventListener("keyup", e => keys.delete(e.key.toLowerCase()));
 addEventListener("blur", () => keys.clear());
 let drag = null;

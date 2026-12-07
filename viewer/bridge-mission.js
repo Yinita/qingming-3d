@@ -2573,7 +2573,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
     byId("missionCamera").disabled = view !== "mission";
     byId("missionCamera").textContent = firstPerson ? "切换第三人称" : "切换第一人称";
     switchButton.textContent = view === "missionScroll" ? "返回桥头" : "查看任务画卷";
-    byId("missionRailReveal").hidden = view !== "missionScroll";
+    byId("missionRailReveal").hidden = view !== "missionScroll" && (view !== "mission" || showStart);
     pebbleButton.hidden = !canAimStone();
     pebbleButton.disabled = !canThrowStone();
     mooringButton.hidden=!byMooring();
@@ -2650,6 +2650,28 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
     return state.phase==="carrying" ? cargoObstacle(x,z,yaw) : null;
   }
 
+  const revealDialog = document.getElementById("railRevealDialog");
+  const revealFrame = revealDialog.querySelector("iframe");
+  let lastRevealFraction;
+  function sendCratePose(opening = false) {
+    if (!revealDialog.open) return;
+    const fraction = Math.min(1, distance(crateMesh.position, pickup) / (2 * cargoWidth));
+    if (!opening && fraction === lastRevealFraction) return;
+    lastRevealFraction = fraction;
+    revealFrame.contentWindow.postMessage({type:"qingming-crate-pose", fraction, opening}, location.origin);
+  }
+  byId("missionRailReveal").onclick = () => {
+    clearPlayerControl();
+    revealDialog.showModal();
+    if (!revealFrame.hasAttribute("src")) revealFrame.src = "./rail-reveal.html?embedded&v=2";
+    else sendCratePose(true);
+  };
+  window.addEventListener("message", event => {
+    if (event.origin !== location.origin || event.source !== revealFrame.contentWindow || !revealDialog.open) return;
+    if (event.data === "qingming-rail-ready") sendCratePose(true);
+    if (event.data === "qingming-close-rail-reveal") revealDialog.close();
+  });
+
   function positionCrate() {
     if(counterDelivery.action) {
       counterDelivery.position(counterDelivery.action.method==="self" ? carriedChest() : courierChest());
@@ -2677,6 +2699,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
         state.phase === "delivered" && state.method!=="supplier" ? receiving.y : crateFooting(state.crate).high, state.crate.z);
       crateMesh.rotation.set(0,state.crate.yaw,0);
     }
+    if (revealDialog.open) sendCratePose();
     positionConsignment();
     cargoShadow.visible=chestTransfer.action ? chestTransfer.pose.height<.10 :
       state.phase==="waiting" || state.phase==="delivered" && state.method==="supplier";
@@ -3907,7 +3930,7 @@ export function createBridgeMission({ scene, camera, renderer, ambient, sun, gro
   byId("missionExit").onclick = () => setMode("paint");
   journalButton.onclick=()=>{if(!awaitingStart()) journal.toggle(state);};
   window.addEventListener("keydown", e => {
-    if (!root.visible || restartDialog.open || document.body.classList.contains("scene-loading") ||
+    if (!root.visible || restartDialog.open || revealDialog.open || document.body.classList.contains("scene-loading") ||
       e.repeat || e.isComposing || e.defaultPrevented) return;
     if (e.code === "Escape" && !journal.panel.hidden) {
       journal.toggle(state,false);
