@@ -38,6 +38,61 @@ function batch(root,parts,name,receive=true) {
   }
 }
 
+// At less than 85 pixels of projected height a 3 cm cell spans about
+// 1.5 pixels. Cluster each posed body or garment part separately so a nearby
+// sleeve cannot fuse with the torso and a hair colour cannot spread onto skin.
+function smallResidentGeometry(parts) {
+  const positions=[], normals=[], colors=[], dyes=[], indices=[];
+  for(const geometry of parts) {
+    const {position,normal,color,residentDye}=geometry.attributes;
+    const cells=new Map(), remap=new Uint32Array(position.count);
+    const counts=[];
+    const start=positions.length/3;
+    for(let i=0;i<position.count;i++) {
+      const x=position.getX(i), y=position.getY(i), z=position.getZ(i);
+      // All three axes of a posed resident fit in 256 three-centimetre cells.
+      const key=(Math.floor(x/.03)+128)*65536+(Math.floor(y/.03)+128)*256+Math.floor(z/.03)+128;
+      let v=cells.get(key);
+      if(v===undefined) {
+        v=positions.length/3;
+        cells.set(key,v);
+        positions.push(0,0,0); normals.push(0,0,0); colors.push(0,0,0);
+        dyes.push(residentDye.getX(i));
+        counts.push(0);
+      }
+      const k=v*3;
+      positions[k]+=x; positions[k+1]+=y; positions[k+2]+=z;
+      normals[k]+=normal.getX(i); normals[k+1]+=normal.getY(i); normals[k+2]+=normal.getZ(i);
+      colors[k]+=color.getX(i); colors[k+1]+=color.getY(i); colors[k+2]+=color.getZ(i);
+      counts[v-start]++;
+      remap[i]=v;
+    }
+    for(let j=0;j<counts.length;j++) {
+      const k=3*(start+j), weight=1/counts[j];
+      const scale=1/(Math.hypot(normals[k],normals[k+1],normals[k+2])||1);
+      for(let axis=0;axis<3;axis++) {
+        positions[k+axis]*=weight;
+        colors[k+axis]*=weight;
+        normals[k+axis]*=scale;
+      }
+    }
+    const index=geometry.index?.array;
+    for(let j=0,n=index?.length??position.count;j<n;j+=3) {
+      const a=remap[index ? index[j] : j];
+      const b=remap[index ? index[j+1] : j+1];
+      const c=remap[index ? index[j+2] : j+2];
+      if(a!==b && b!==c && a!==c) indices.push(a,b,c);
+    }
+  }
+  const mesh=new THREE.BufferGeometry();
+  mesh.setAttribute("position",new THREE.Float32BufferAttribute(positions,3));
+  mesh.setAttribute("normal",new THREE.Float32BufferAttribute(normals,3));
+  mesh.setAttribute("color",new THREE.Float32BufferAttribute(colors,3));
+  mesh.setAttribute("residentDye",new THREE.Float32BufferAttribute(dyes,1));
+  mesh.setIndex(indices);
+  return mesh;
+}
+
 function characterParts(surface,hatted,variant,slope,yaw,distantMaterial=null) {
   const temp=new THREE.Group();
   const worker=riverWorker(temp,surface,"resident",hatted,variant,!!distantMaterial);
@@ -105,8 +160,11 @@ function characterParts(surface,hatted,variant,slope,yaw,distantMaterial=null) {
   });
   if(distantMaterial) {
     const geometry=mergeGeometries(combined);
+    const smallGeometry=smallResidentGeometry(combined);
+    geometry.computeBoundingSphere();
+    smallGeometry.boundingSphere=geometry.boundingSphere.clone();
     combined.forEach(part=>part.dispose());
-    return {parts:[{material:distantMaterial,geometry,colored:true}],feet};
+    return {parts:[{material:distantMaterial,geometry,colored:true}],smallGeometry,feet};
   }
   const result=[];
   for(const [material,geometries] of [...parts,...headParts]) {
@@ -136,13 +194,18 @@ function distantResidentMaterial() {
 
 const eye=new THREE.Vector3();
 class ResidentDetail extends THREE.LOD {
-  constructor(entries,near,far) {
+  constructor(entries,near,far,smallGeometry) {
     super();
     const envelope=new THREE.Box3();
     for(const {source} of entries) envelope.expandByPoint(eye.set(source.x,.87,source.z));
     envelope.getCenter(this.position);
     this.radius=envelope.getSize(eye).length()*.5+1.42;
     this.detailByCamera=new WeakMap();
+    // Distant parts share one instanced draw. Both meshes use the same
+    // instance transforms, batch bounds and per-resident garment colours.
+    this.distantMesh=far.children[0];
+    this.distantGeometry=this.distantMesh.geometry;
+    this.smallGeometry=smallGeometry;
     this.name="Street resident detail by projected size";
     this.addLevel(near,0);
     this.addLevel(far,1);
@@ -156,11 +219,13 @@ class ResidentDetail extends THREE.LOD {
     const raster=camera.userData.residentRasterHeight ?? Math.min(2,devicePixelRatio)*innerHeight;
     const projectedHeight=.86*raster*Math.abs(camera.projectionMatrix.elements[5])/Math.max(1,range);
     const near=this.levels[0].object, far=this.levels[1].object;
-    const wasDetailed=this.detailByCamera.get(camera)??true;
-    const keepDetail=range<9 || projectedHeight>(wasDetailed ? 148 : 168);
-    this.detailByCamera.set(camera,keepDetail);
-    near.visible=keepDetail;
-    far.visible=!keepDetail;
+    const previous=this.detailByCamera.get(camera)??0;
+    const detailed=range<9 || projectedHeight>(previous===0 ? 148 : 168);
+    const small=!detailed && projectedHeight<(previous===2 ? 85 : 76);
+    this.detailByCamera.set(camera,detailed ? 0 : small ? 2 : 1);
+    near.visible=detailed;
+    far.visible=!detailed;
+    this.distantMesh.geometry=small ? this.smallGeometry : this.distantGeometry;
   }
 }
 
@@ -226,7 +291,7 @@ function residents(root,entries,surface,floor) {
   for(const {shape,entries:people} of chunks.values()) {
     const {near,far}=templates.get(shape);
     root.add(new ResidentDetail(people,batchResidents(near.parts,people,"Volumetric street residents"),
-      batchResidents(far.parts,people,"Batched distant street residents")));
+      batchResidents(far.parts,people,"Batched distant street residents"),far.smallGeometry));
   }
   // Follow the paved surface at each sole instead of projecting one flat oval
   // through both shoes and the neighbouring slabs.

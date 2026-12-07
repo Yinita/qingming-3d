@@ -55,9 +55,9 @@ function finishes(surface) {
   };
 }
 
-function assembly(parent) {
-  const parts=new Map();
-  function add(material,g,tint=1,wall=false) {
+function assembly(parent,withFar=false) {
+  const parts=new Map(), farParts=new Map();
+  function paint(g,tint,wall) {
     const p=g.attributes.position, color=[];
     for(let i=0;i<p.count;i++) {
       const x=p.getX(i),y=p.getY(i),z=p.getZ(i);
@@ -67,24 +67,54 @@ function assembly(parent) {
       color.push(shade,shade*(1-.12*dampness),shade*(1-.24*dampness));
     }
     g.setAttribute("color",new THREE.Float32BufferAttribute(color,3));
+  }
+  function add(material,g,tint=1,wall=false,far=null) {
+    paint(g,tint,wall);
     if(!parts.has(material)) parts.set(material,[]);
     parts.get(material).push(g);
+    if(withFar) {
+      if(!farParts.has(material)) farParts.set(material,[]);
+      if(far) paint(far,tint,wall);
+      farParts.get(material).push(far || g);
+    }
   }
   function fit(material,w,h,d,x,y,z,{tint=1,angle=0,wall=false,phase=0}={}) {
     if(w<=0 || h<=0 || d<=0) return;
     const g=detailedBox(w,h,d,material,.013,phase);
+    let far=null;
+    if(withFar) {
+      // Preserve plank direction, UV offsets and the damp wall's midpoint
+      // shading. Only the 13 mm edge bevel drops away in the distance.
+      const segments=wall || Math.max(w,h,d)>2 ? 2 : 1;
+      far=new THREE.BoxGeometry(w,h,d,segments,segments,segments);
+      const src=g.attributes.uv, dest=far.attributes.uv;
+      const stride=segments+1;
+      for(let i=0;i<dest.count;i++) {
+        const face=Math.floor(i/(stride*stride)), local=i%(stride*stride);
+        const j=face*25+Math.floor(local/stride)*(4/segments)*5+local%stride*(4/segments);
+        dest.setXY(i,src.getX(j),src.getY(j));
+      }
+      far.rotateX(angle).translate(x,y,z);
+    }
     g.rotateX(angle);
     g.translate(x,y,z);
-    add(material,g,tint,wall);
+    add(material,g,tint,wall,far);
   }
   function build() {
+    const pairs=[];
     for(const [mat,geometries] of parts) {
       const object=new THREE.Mesh(mergeGeometries(geometries),mat);
+      const distant=farParts.get(mat);
+      if(distant?.some((part,i)=>part!==geometries[i])) {
+        pairs.push({object,near:object.geometry,far:mergeGeometries(distant)});
+        for(let i=0;i<distant.length;i++) if(distant[i]!==geometries[i]) distant[i].dispose();
+      }
       geometries.forEach(g=>g.dispose());
       object.name="Fitted brick and timber";
       object.castShadow=object.receiveShadow=true;
       parent.add(object);
     }
+    return pairs;
   }
   return {add,fit,build};
 }
@@ -97,7 +127,7 @@ function buildHouse(parent,city,materials,spec,source=null) {
   if(source) group.userData={...source,finishFaces:[],architecture:type};
   group.position.set(x,0,z);
   parent.add(group);
-  const a=assembly(group), {fit,add}=a;
+  const a=assembly(group,true), {fit,add}=a;
   const stone=materials.stone, brick=materials.brick, wood=materials.timber[palette],
     plaster=materials.plaster[palette],backing=materials.blackwood;
   const porch=type==="porch" || type==="pavilion";
@@ -272,7 +302,7 @@ function buildHouse(parent,city,materials,spec,source=null) {
       fit(backing,canopyW+.024,.062,.127,centre,sill+.565,z0+.381);
     }
   }
-  a.build();
+  const facadeLods=a.build();
   group.userData.rainFoundation={x,z,halfX:halfX+.11,halfZ:halfZ+.10};
   const courses=porch || workshop ? {courseWidth:.232,courseLength:.33,segments:4} :
     {courseWidth:.272,courseLength:.41,segments:3};
@@ -284,7 +314,8 @@ function buildHouse(parent,city,materials,spec,source=null) {
     const recessed=porch ? .47 : 0;
     staticBox("reconstructed house",w,peak+.20,d-recessed,0,(peak+.20)*.5,-recessed*.5);
   }
-  return {group,wood,detail:{x,z,roof,near:roof.geometry,far,simplified:false}};
+  return {group,wood,detail:{x,z,roof,near:roof.geometry,far,simplified:false,facadeLods,
+    facadeRadius:Math.hypot(halfX+.85,run,Math.max(3.1,peak+.3-3)),facadeFar:false}};
 }
 
 function joinerRoom(parent,city,materials) {
@@ -487,6 +518,13 @@ export function buildStreetHouses(root,city,surface,objects) {
   return {models,details,workshop,updateDetail(eye) {
     for(const housing of roofDetails){
       const distance=Math.hypot(eye.x-housing.x,eye.z-housing.z,eye.y-3);
+      // Measure to a conservative bounding sphere so the near side of a
+      // long hall keeps its bevels even as the camera passes its far corner.
+      const farFacade=distance-housing.facadeRadius>(housing.facadeFar ? 21 : 25);
+      if(farFacade!==housing.facadeFar) {
+        for(const part of housing.facadeLods) part.object.geometry=farFacade ? part.far : part.near;
+        housing.facadeFar=farFacade;
+      }
       const distant=distance>(housing.simplified ? 31 : 37);
       if(housing.simplified===distant) continue;
       housing.simplified=distant;
